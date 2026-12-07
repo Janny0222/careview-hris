@@ -1,5 +1,6 @@
 import { ROLE_CODES } from '@careview/shared';
 import { z } from 'zod';
+import { uuidSchema } from './common.ts';
 
 /** A required, human-written justification recorded in the audit log. */
 export const reasonSchema = z.string().trim().min(1).max(500);
@@ -20,7 +21,7 @@ export const roleCodesSchema = z
 export const createUserSchema = z.strictObject({
   email: userEmailSchema,
   roles: roleCodesSchema,
-  employeeId: z.uuid().nullable().optional(),
+  employeeId: uuidSchema.nullable().optional(),
 });
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 
@@ -28,7 +29,7 @@ export type CreateUserInput = z.infer<typeof createUserSchema>;
 export const updateUserSchema = z
   .strictObject({
     email: userEmailSchema.optional(),
-    employeeId: z.uuid().nullable().optional(),
+    employeeId: uuidSchema.nullable().optional(),
     version: z.number().int().min(1),
   })
   .refine((v) => v.email !== undefined || v.employeeId !== undefined, {

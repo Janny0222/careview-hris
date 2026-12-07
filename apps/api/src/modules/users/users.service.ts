@@ -15,7 +15,7 @@ import type { RequestMeta } from '../auth/auth.service.ts';
 import { hashPassword } from '../auth/password.ts';
 import { hashToken, randomToken } from '../auth/tokens.ts';
 import { rbacRepository } from '../rbac/rbac.repository.ts';
-import { privilegeEscalation, rbacService, type RbacService } from '../rbac/rbac.service.ts';
+import { rbacService, type RbacService } from '../rbac/rbac.service.ts';
 import { usersRepository, type UserRow, type UsersRepository } from './users.repository.ts';
 
 export const ACTIVATION_TTL_MS = 72 * 60 * 60 * 1000;
@@ -81,13 +81,20 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
 
   async function changeStatus(
     actorId: string,
-    targetId: string,
+    rawTargetId: string,
     status: 'ACTIVE' | 'DISABLED',
     reason: string,
     meta: RequestMeta,
   ): Promise<UserDto> {
+    // Postgres matches uuids case-insensitively; compare and key by the canonical form.
+    const targetId = rawTargetId.toLowerCase();
+    const ctx = { actorUserId: actorId, targetUserId: targetId, correlationId: meta.correlationId };
     if (actorId === targetId) {
-      throw privilegeEscalation('You cannot change the status of your own account');
+      throw rbac.denied(
+        'PRIVILEGE_ESCALATION',
+        'You cannot change the status of your own account',
+        ctx,
+      );
     }
     await sequelize.transaction(async (transaction) => {
       // The Super Admin lock comes first, so the count below cannot race another removal.
@@ -97,7 +104,7 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
       if (before.status === status) {
         throw new AppError(409, 'CONFLICT', `User is already ${status.toLowerCase()}`);
       }
-      if (status === 'DISABLED') await rbac.assertCanRemoveSuperAdmin(targetId, transaction);
+      if (status === 'DISABLED') await rbac.assertCanRemoveSuperAdmin(ctx, transaction);
       await repo.setStatus(targetId, status, actorId, transaction);
       const revokedSessionIds =
         status === 'DISABLED'
@@ -142,11 +149,16 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
       meta: RequestMeta,
     ): Promise<{ user: UserDto; activationToken: string }> {
       const activationToken = randomToken();
-      const passwordHash = await hashPassword(randomToken());
       const roles = [...new Set(input.roles)].sort();
       const id = await sequelize
         .transaction(async (transaction) => {
-          await rbac.assertCanGrant(actorId, roles, transaction);
+          await rbac.assertCanGrant(
+            { actorUserId: actorId, targetUserId: null, correlationId: meta.correlationId },
+            roles,
+            transaction,
+          );
+          // Hashed only after the grant check, so a refused request costs no argon2.
+          const passwordHash = await hashPassword(randomToken());
           const userId = await repo.insert(
             {
               email: input.email,
@@ -259,18 +271,15 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
 
     /** Sets the password from a one-time activation token. Does not log the user in. */
     async activate(input: ActivateInput, meta: RequestMeta): Promise<void> {
-      const passwordHash = await hashPassword(input.password);
+      const at = now();
       await sequelize.transaction(async (transaction) => {
-        const userId = await repo.consumeActivationToken(
-          hashToken(input.token),
-          now(),
-          transaction,
-        );
+        // Token first: an invalid, used or expired token costs no argon2.
+        const userId = await repo.consumeActivationToken(hashToken(input.token), at, transaction);
         if (!userId) throw invalidToken();
         const user = await repo.findById(userId, transaction);
         // A disabled account cannot be activated; the rollback leaves the token unused.
         if (!user || user.status !== 'ACTIVE') throw invalidToken();
-        await repo.setPassword(userId, passwordHash, transaction);
+        await repo.activate(userId, await hashPassword(input.password), at, transaction);
         await audit.record(
           {
             action: 'user.updated',

@@ -91,12 +91,17 @@ export const rbacRepository = {
     });
   },
 
+  /**
+   * Counted Super Admins are ACTIVE and activated: a created-but-never-activated account cannot
+   * log in, so it does not keep the minimum satisfied.
+   */
   async isActiveSuperAdmin(userId: string, transaction: Transaction): Promise<boolean> {
     const rows = await sequelize.query<{ ok: number }>(
       `SELECT 1 AS ok FROM users u
        JOIN user_roles ur ON ur.user_id = u.id
        JOIN roles r ON r.id = ur.role_id
-       WHERE u.id = :userId AND u.status = 'ACTIVE' AND r.code = 'SUPER_ADMIN'`,
+       WHERE u.id = :userId AND u.status = 'ACTIVE' AND u.activated_at IS NOT NULL
+         AND r.code = 'SUPER_ADMIN'`,
       { replacements: { userId }, type: QueryTypes.SELECT, transaction },
     );
     return rows.length > 0;
@@ -107,7 +112,7 @@ export const rbacRepository = {
       `SELECT count(DISTINCT u.id)::int AS n FROM users u
        JOIN user_roles ur ON ur.user_id = u.id
        JOIN roles r ON r.id = ur.role_id
-       WHERE u.status = 'ACTIVE' AND r.code = 'SUPER_ADMIN'`,
+       WHERE u.status = 'ACTIVE' AND u.activated_at IS NOT NULL AND r.code = 'SUPER_ADMIN'`,
       { type: QueryTypes.SELECT, transaction },
     );
     return row?.n ?? 0;

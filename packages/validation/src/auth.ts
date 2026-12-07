@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { uuidSchema } from './common.ts';
 
 export const loginSchema = z.object({
   email: z.email(),
@@ -22,7 +23,7 @@ export type MfaVerifyLoginInput = z.infer<typeof mfaVerifyLoginSchema>;
 
 /** `POST /auth/mfa/disable`: an admin resetting another user's MFA. */
 export const mfaDisableSchema = z.object({
-  userId: z.uuid(),
+  userId: uuidSchema,
   reason: z.string().trim().min(1).max(500),
 });
 export type MfaDisableInput = z.infer<typeof mfaDisableSchema>;

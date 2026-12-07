@@ -94,11 +94,15 @@ export const usersRepository = {
     return { rows, total: count?.n ?? 0 };
   },
 
-  /** Inserts the user (status ACTIVE). Unique violations surface as Sequelize errors. */
+  /**
+   * Inserts the user (status ACTIVE, not yet activated). Unique violations surface as Sequelize
+   * errors.
+   */
   async insert(u: NewUser, transaction: Transaction): Promise<string> {
     const [row] = await sequelize.query<{ id: string }>(
-      `INSERT INTO users (email, password_hash, status, employee_id, created_by, updated_by)
-       VALUES (:email, :passwordHash, 'ACTIVE', :employeeId, :createdBy, :createdBy)
+      `INSERT INTO users
+         (email, password_hash, status, activated_at, employee_id, created_by, updated_by)
+       VALUES (:email, :passwordHash, 'ACTIVE', NULL, :employeeId, :createdBy, :createdBy)
        RETURNING id`,
       { replacements: { ...u }, type: QueryTypes.SELECT, transaction },
     );
@@ -158,11 +162,18 @@ export const usersRepository = {
     );
   },
 
-  async setPassword(id: string, passwordHash: string, transaction: Transaction): Promise<void> {
+  /** Sets the first password and marks the account activated. */
+  async activate(
+    id: string,
+    passwordHash: string,
+    at: Date,
+    transaction: Transaction,
+  ): Promise<void> {
     await sequelize.query(
-      `UPDATE users SET password_hash = :passwordHash, version = version + 1, updated_at = now()
+      `UPDATE users SET password_hash = :passwordHash, activated_at = :at, version = version + 1,
+         updated_at = now()
        WHERE id = :id`,
-      { replacements: { id, passwordHash }, transaction },
+      { replacements: { id, passwordHash, at }, transaction },
     );
   },
 

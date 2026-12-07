@@ -1,10 +1,11 @@
 import type { Express } from 'express';
 import request from 'supertest';
-import { afterAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { createAuthService } from '../src/modules/auth/index.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
 import { createUsersService, escapeLike } from '../src/modules/users/index.ts';
+import { logger } from '../src/utils/logger.ts';
 import { User } from '../src/modules/users/users.models.ts';
 import { actorWith, call, createUser, PASSWORD, sessionFor, type Actor } from './setup/actors.ts';
 import { resetDb, testSequelize } from './setup/db.ts';
@@ -28,7 +29,7 @@ function clock() {
 async function activeSuperAdmins(): Promise<number> {
   const [rows] = await testSequelize.query(
     `SELECT count(DISTINCT u.id)::int AS n FROM users u JOIN user_roles ur ON ur.user_id = u.id
-     JOIN roles r ON r.id = ur.role_id WHERE u.status = 'ACTIVE' AND r.code = 'SUPER_ADMIN'`,
+     JOIN roles r ON r.id = ur.role_id WHERE u.status = 'ACTIVE' AND u.activated_at IS NOT NULL AND r.code = 'SUPER_ADMIN'`,
   );
   return (rows as { n: number }[])[0]!.n;
 }
@@ -148,6 +149,97 @@ describe('safeguards', () => {
     res = await call(app, a, 'POST', `/api/v1/users/${a.id}/disable`, { reason: 'me' });
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('PRIVILEGE_ESCALATION');
+  });
+
+  it('an uppercased own id does not dodge the self checks', async () => {
+    const app = createApp();
+    const a = await actorWith(['SUPER_ADMIN']);
+    await createUser(['SUPER_ADMIN']);
+    await createUser(['SUPER_ADMIN']);
+    const upper = a.id.toUpperCase();
+    expect(upper).not.toBe(a.id);
+    let res = await call(app, a, 'PUT', `/api/v1/users/${upper}/roles`, {
+      roles: ['EMPLOYEE'],
+      reason: 'me',
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('PRIVILEGE_ESCALATION');
+    res = await call(app, a, 'POST', `/api/v1/users/${upper}/disable`, { reason: 'me' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('PRIVILEGE_ESCALATION');
+    // The service normalises too (defence in depth).
+    await expect(rbacService.assignRoles(a.id, upper, ['EMPLOYEE'], 'me')).rejects.toMatchObject({
+      code: 'PRIVILEGE_ESCALATION',
+    });
+  });
+
+  it('an uppercased target id is canonicalised for the audit log and the cache', async () => {
+    const app = createApp();
+    const a = await actorWith(['SUPER_ADMIN']);
+    const target = await createUser(['EMPLOYEE']);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(0);
+    const res = await call(app, a, 'PUT', `/api/v1/users/${target.id.toUpperCase()}/roles`, {
+      roles: ['BOOKKEEPER'],
+      reason: 'r',
+    });
+    expect(res.status).toBe(200);
+    expect((await auditRows('user.roles_changed'))[0]!.resource_id).toBe(target.id);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(3);
+  });
+
+  it('refused safeguards are logged as warnings (no audit row)', async () => {
+    const spy = vi.spyOn(logger, 'warn');
+    try {
+      const app = createApp();
+      const a = await actorWith(['SUPER_ADMIN']);
+      const b = await createUser(['SUPER_ADMIN']);
+      const res = await call(app, a, 'POST', `/api/v1/users/${b.id}/disable`, { reason: 'x' });
+      expect(res.status).toBe(422);
+      await call(app, a, 'PUT', `/api/v1/users/${a.id}/roles`, {
+        roles: ['EMPLOYEE'],
+        reason: 'x',
+      });
+      const logged = spy.mock.calls.map((c) => c[0]);
+      expect(logged).toEqual([
+        {
+          actorUserId: a.id,
+          targetUserId: b.id,
+          code: 'MIN_SUPER_ADMINS',
+          correlationId: res.body.error.correlationId,
+        },
+        expect.objectContaining({
+          actorUserId: a.id,
+          targetUserId: a.id,
+          code: 'PRIVILEGE_ESCALATION',
+        }),
+      ]);
+      expect(await auditRows('user.disabled')).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a created but unactivated super admin does not count toward the minimum', async () => {
+    const app = createApp();
+    const sa1 = await actorWith(['SUPER_ADMIN']);
+    const sa2 = await createUser(['SUPER_ADMIN']);
+    const created = await call(app, sa1, 'POST', '/api/v1/users', {
+      email: 'sa3@example.test',
+      roles: ['SUPER_ADMIN'],
+    });
+    expect(created.status).toBe(201);
+    let res = await call(app, sa1, 'POST', `/api/v1/users/${sa2.id}/disable`, { reason: 'x' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('MIN_SUPER_ADMINS');
+
+    // Once SA3 activates, it counts.
+    const act = await request(app)
+      .post('/api/v1/auth/activate')
+      .send({ token: created.body.activationToken, password: 'a-long-password-1' });
+    expect(act.status).toBe(204);
+    res = await call(app, sa1, 'POST', `/api/v1/users/${sa2.id}/disable`, { reason: 'x' });
+    expect(res.status).toBe(200);
+    expect(await activeSuperAdmins()).toBe(2);
   });
 
   describe('cannot grant what you do not hold', () => {
@@ -329,6 +421,13 @@ describe('user administration', () => {
 
     const row = await User.findByPk(res.body.user.id as string);
     expect(row!.passwordHash).toMatch(/^\$argon2id\$/);
+    const activatedAt = async () => {
+      const [r] = await testSequelize.query('SELECT activated_at FROM users WHERE id = :id', {
+        replacements: { id: row!.id },
+      });
+      return (r as { activated_at: Date | null }[])[0]!.activated_at;
+    };
+    expect(await activatedAt()).toBeNull();
     // Only the token hash is stored, with a 72 h expiry.
     const [tokens] = await testSequelize.query(
       'SELECT token_hash, expires_at FROM user_activation_tokens WHERE user_id = :id',
@@ -360,6 +459,7 @@ describe('user administration', () => {
       .send({ token, password: 'a-new-password-123' });
     expect(act.status).toBe(204);
     expect(act.headers['set-cookie']).toBeUndefined();
+    expect((await activatedAt())!.getTime()).toBe(c.now().getTime());
     const [activated] = await auditRows('user.updated');
     expect(activated!.after).toEqual({ activated: true });
     expect((await login('a-new-password-123')).status).toBe(200);

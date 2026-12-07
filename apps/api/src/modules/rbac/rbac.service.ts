@@ -1,8 +1,10 @@
 import type { PermissionKey, RoleCode } from '@careview/shared';
 import { LRUCache } from 'lru-cache';
+import type { Logger } from 'pino';
 import type { Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
+import { logger as defaultLogger } from '../../utils/logger.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import { authRepository } from '../auth/auth.repository.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
@@ -16,14 +18,46 @@ export const MIN_SUPER_ADMINS = 2;
 export interface RbacServiceOptions {
   audit?: AuditService;
   repo?: RbacRepository;
+  /** Clock for session revocation timestamps. */
+  now?: () => Date;
+  /** Receives a warning for every refused safeguard. */
+  logger?: Logger;
 }
 
-export const privilegeEscalation = (message: string) =>
-  new AppError(422, 'PRIVILEGE_ESCALATION', message);
+/** Who tried what, for the warning logged when a safeguard refuses a change. */
+export interface SafeguardContext {
+  actorUserId: string;
+  /** null when the target does not exist yet (POST /users). */
+  targetUserId: string | null;
+  correlationId: string;
+}
 
 export function createRbacService(opts: RbacServiceOptions = {}) {
   const audit = opts.audit ?? auditService;
   const repo = opts.repo ?? rbacRepository;
+  const now = opts.now ?? (() => new Date());
+  const logger = opts.logger ?? defaultLogger;
+
+  /**
+   * A refused safeguard. Logged as a warning (no audit row: the action list is fixed and the
+   * transaction rolls back), then returned for the caller to throw.
+   */
+  function denied(
+    code: 'PRIVILEGE_ESCALATION' | 'MIN_SUPER_ADMINS',
+    message: string,
+    ctx: SafeguardContext,
+  ): AppError {
+    logger.warn(
+      {
+        actorUserId: ctx.actorUserId,
+        targetUserId: ctx.targetUserId,
+        code,
+        correlationId: ctx.correlationId,
+      },
+      'safeguard refused a change',
+    );
+    return new AppError(422, code, message);
+  }
 
   /**
    * userId -> effective permissions, for 30 s. Per process: another API process keeps its own
@@ -51,16 +85,16 @@ export function createRbacService(opts: RbacServiceOptions = {}) {
    * removing the only one is rejected, which the same rule covers.
    */
   async function assertCanRemoveSuperAdmin(
-    targetUserId: string,
+    ctx: SafeguardContext & { targetUserId: string },
     transaction: Transaction,
   ): Promise<void> {
-    if (!(await repo.isActiveSuperAdmin(targetUserId, transaction))) return;
+    if (!(await repo.isActiveSuperAdmin(ctx.targetUserId, transaction))) return;
     const remaining = (await repo.countActiveSuperAdmins(transaction)) - 1;
     if (remaining < MIN_SUPER_ADMINS) {
-      throw new AppError(
-        422,
+      throw denied(
         'MIN_SUPER_ADMINS',
         `At least ${MIN_SUPER_ADMINS} active Super Admins are required`,
+        ctx,
       );
     }
   }
@@ -70,22 +104,23 @@ export function createRbacService(opts: RbacServiceOptions = {}) {
    * holds. Reads the actor's permissions from the database (not the cache).
    */
   async function assertCanGrant(
-    actorId: string,
+    ctx: SafeguardContext,
     roles: readonly RoleCode[],
     transaction?: Transaction,
   ): Promise<void> {
     const [held, granted] = await Promise.all([
-      repo.permissionKeys(actorId, transaction),
+      repo.permissionKeys(ctx.actorUserId, transaction),
       repo.permissionKeysOfRoles(roles, transaction),
     ]);
     const heldSet = new Set(held);
     if (!granted.every((p) => heldSet.has(p))) {
-      throw privilegeEscalation('You cannot grant permissions you do not hold');
+      throw denied('PRIVILEGE_ESCALATION', 'You cannot grant permissions you do not hold', ctx);
     }
   }
 
   return {
     invalidate,
+    denied,
     assertCanGrant,
     assertCanRemoveSuperAdmin,
     lockSuperAdmins: (transaction: Transaction) => repo.lockSuperAdmins(transaction),
@@ -116,29 +151,34 @@ export function createRbacService(opts: RbacServiceOptions = {}) {
      */
     async assignRoles(
       actorId: string,
-      targetUserId: string,
+      rawTargetUserId: string,
       roles: RoleCode[],
       reason: string,
       meta: RequestMeta = { correlationId: 'internal' },
     ): Promise<{ roles: RoleCode[] }> {
-      if (actorId === targetUserId) throw privilegeEscalation('You cannot change your own roles');
+      // Postgres matches uuids case-insensitively; compare and key by the canonical form.
+      const targetUserId = rawTargetUserId.toLowerCase();
+      const ctx = { actorUserId: actorId, targetUserId, correlationId: meta.correlationId };
+      if (actorId === targetUserId) {
+        throw denied('PRIVILEGE_ESCALATION', 'You cannot change your own roles', ctx);
+      }
       const next = [...new Set(roles)].sort();
       await sequelize.transaction(async (transaction) => {
         await repo.lockSuperAdmins(transaction);
         if (!(await usersRepository.lock(targetUserId, transaction))) {
           throw new AppError(404, 'NOT_FOUND', 'User not found');
         }
-        await assertCanGrant(actorId, next, transaction);
+        await assertCanGrant(ctx, next, transaction);
         const before = await repo.roleCodes(targetUserId, transaction);
         if (!next.includes('SUPER_ADMIN')) {
-          await assertCanRemoveSuperAdmin(targetUserId, transaction);
+          await assertCanRemoveSuperAdmin(ctx, transaction);
         }
         await repo.replaceRoles(targetUserId, next, actorId, transaction);
         await usersRepository.bumpVersion(targetUserId, actorId, transaction);
         const revokedSessionIds = await authRepository.revokeAllForUser(
           targetUserId,
           'roles_changed',
-          new Date(),
+          now(),
           transaction,
         );
         await audit.record(

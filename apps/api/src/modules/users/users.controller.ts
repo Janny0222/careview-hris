@@ -27,11 +27,14 @@ function actorId(req: Request): string {
   return req.auth.userId;
 }
 
-/** An id that is not a uuid cannot exist: 404 rather than a database cast error. */
+/**
+ * An id that is not a uuid cannot exist: 404 rather than a database cast error. Lowercased, the
+ * form Postgres returns, so self checks, cache keys and audit ids cannot be dodged by case.
+ */
 function targetId(req: Request): string {
   const parsed = idParam.safeParse(req.params);
   if (!parsed.success) throw new AppError(404, 'NOT_FOUND', 'User not found');
-  return parsed.data.id;
+  return parsed.data.id.toLowerCase();
 }
 
 export function usersController(users: UsersService, rbac: RbacService) {
