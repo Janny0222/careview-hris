@@ -10,7 +10,8 @@
     "openapi": "tsx src/openapi/write-cli.ts",
     "audit:verify": "tsx --env-file-if-exists=.env src/modules/audit/verify-cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "db:seed:demo": "tsx --env-file-if-exists=.env src/db/seeders/demo.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",
