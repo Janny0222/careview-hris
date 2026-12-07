@@ -3,6 +3,8 @@ import type { Express } from 'express';
 import request, { type Response } from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
+import { SignJWT } from 'jose';
+import { authRepository } from '../src/modules/auth/auth.repository.ts';
 import { createAuthService, hashPassword } from '../src/modules/auth/index.ts';
 import { signMfaPendingToken, verifyAccessToken } from '../src/modules/auth/tokens.ts';
 import { Role, UserRole } from '../src/modules/rbac/rbac.models.ts';
@@ -221,6 +223,65 @@ describe('auth', () => {
       await user.reload();
       expect(user.failedAttempts).toBe(0);
       expect(user.lockedUntil).toBeNull();
+    });
+
+    it('a failure after an expired lock restarts the counter instead of relocking', async () => {
+      const user = await createUser('emp@example.test');
+      const c = clock();
+      const app = makeApp(c);
+      for (let i = 0; i < 5; i += 1) await login(app, 'emp@example.test', 'wrong');
+      c.advance(16 * 60 * 1000);
+      expect((await login(app, 'emp@example.test', 'wrong')).res.status).toBe(401);
+      await user.reload();
+      expect(user.failedAttempts).toBe(1);
+      expect(user.lockedUntil).toBeNull();
+      expect((await login(app, 'emp@example.test')).res.status).toBe(200);
+    });
+
+    it('a lock that lands while the password is being verified wins: 423 and no session', async () => {
+      const user = await createUser('emp@example.test', { roles: ['EMPLOYEE'] });
+      const app = createApp({
+        authService: createAuthService({
+          repo: {
+            ...authRepository,
+            // Simulates the 5th failure of a parallel request landing during argon2 verify.
+            async reserveAttempt(userId, at) {
+              const n = await authRepository.reserveAttempt(userId, at);
+              await testSequelize.query(
+                "UPDATE users SET locked_until = now() + interval '15 minutes' WHERE id = :id",
+                { replacements: { id: userId } },
+              );
+              return n;
+            },
+          },
+        }),
+      });
+      const { res } = await login(app, 'emp@example.test');
+      expect(res.status).toBe(423);
+      expect(res.body.error.code).toBe('ACCOUNT_LOCKED');
+      expect(cookies(res).cv_at).toBeUndefined();
+      expect(await sessionRows(user.id)).toHaveLength(0);
+      await user.reload();
+      expect(user.lockedUntil).not.toBeNull();
+      expect(await auditRows('auth.login')).toHaveLength(0);
+    });
+
+    it('parallel wrong guesses: at most 5 are evaluated and the user ends up locked', async () => {
+      const user = await createUser('emp@example.test');
+      const app = makeApp();
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () => login(app, 'emp@example.test', 'wrong')),
+      );
+      const statuses = results.map((r) => r.res.status);
+      expect(statuses.filter((s) => s === 401)).toHaveLength(5);
+      expect(statuses.filter((s) => s === 423)).toHaveLength(3);
+      const evaluated = (await auditRows('auth.login_failed')).filter(
+        (r) => (r.after as { reason: string }).reason === 'bad_password',
+      );
+      expect(evaluated).toHaveLength(5);
+      await user.reload();
+      expect(user.lockedUntil).not.toBeNull();
+      expect((await login(app, 'emp@example.test')).res.status).toBe(423);
     });
 
     it('a disabled user with the correct password gets the same 401', async () => {
@@ -485,6 +546,40 @@ describe('auth', () => {
       expect((await me(app, at)).status).toBe(401);
       expect((await sessionRows(user.id))[0]?.revoke_reason).toBe('logout');
       expect(await auditRows('auth.logout')).toHaveLength(1);
+    });
+
+    it('logout with an expired access token falls back to cv_rt and revokes the session', async () => {
+      const user = await createUser('emp@example.test', { roles: ['EMPLOYEE'] });
+      const app = makeApp();
+      const { rt, csrf } = await login(app, 'emp@example.test');
+      const sessionId = (await sessionRows(user.id))[0]!.id as string;
+      const expiredAt = await new SignJWT({ sid: sessionId })
+        .setProtectedHeader({ alg: 'HS256', typ: 'at+jwt' })
+        .setSubject(user.id)
+        .setIssuedAt(Math.floor(Date.now() / 1000) - 1200)
+        .setExpirationTime(Math.floor(Date.now() / 1000) - 600)
+        .sign(new TextEncoder().encode(process.env.JWT_SECRET));
+      await expect(verifyAccessToken(expiredAt)).rejects.toThrow();
+
+      const res = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Cookie', cookieHeader({ cv_at: expiredAt, cv_rt: rt, cv_csrf: csrf }))
+        .set('X-CSRF-Token', csrf);
+      expect(res.status).toBe(204);
+      expect(cookies(res).cv_rt?.raw).toMatch(/Expires=Thu, 01 Jan 1970/);
+      expect((await sessionRows(user.id))[0]?.revoke_reason).toBe('logout');
+      expect((await refresh(app, rt)).status).toBe(401);
+    });
+
+    it('logout with no usable cookies still clears cookies and returns 204', async () => {
+      const app = makeApp();
+      const res = await request(app)
+        .post('/api/v1/auth/logout')
+        .set('Cookie', cookieHeader({ cv_csrf: 'c'.repeat(43), cv_rt: 'unknown' }))
+        .set('X-CSRF-Token', 'c'.repeat(43));
+      expect(res.status).toBe(204);
+      expect(cookies(res).cv_at?.raw).toMatch(/Expires=Thu, 01 Jan 1970/);
+      expect(await auditRows('auth.logout')).toHaveLength(0);
     });
 
     it('revoke-all revokes the other sessions only and audits session.revoked', async () => {

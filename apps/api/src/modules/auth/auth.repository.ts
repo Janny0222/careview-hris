@@ -49,26 +49,65 @@ export const authRepository = {
   },
 
   /**
-   * Atomically counts a failed password. Reaching MAX_FAILED_ATTEMPTS (or failing again after a
-   * lock expired, since the counter only resets on a correct password) locks until `lockUntil`.
+   * Reserves a password attempt before the (slow) verify, atomically. It counts as a failure until
+   * a correct password resets the counter, so parallel guesses are bounded: once
+   * MAX_FAILED_ATTEMPTS are reserved or failed, or the account is locked, no row is returned and
+   * the caller must refuse. An attempt after an expired lock restarts the counter at 1.
+   * Returns the attempt number, or null when the attempt is refused.
    */
-  async recordFailedAttempt(userId: string, lockUntil: Date): Promise<void> {
-    await sequelize.query(
+  async reserveAttempt(userId: string, at: Date): Promise<number | null> {
+    const rows = await sequelize.query<{ failed_attempts: number }>(
       `UPDATE users SET
-         failed_attempts = failed_attempts + 1,
-         locked_until = CASE WHEN failed_attempts + 1 >= :max THEN :lockUntil ELSE locked_until END,
+         failed_attempts = CASE WHEN locked_until IS NOT NULL THEN 1 ELSE failed_attempts + 1 END,
+         locked_until = NULL,
          updated_at = now()
-       WHERE id = :userId`,
+       WHERE id = :userId
+         AND ((locked_until IS NOT NULL AND locked_until <= :at)
+              OR (locked_until IS NULL AND failed_attempts < :max))
+       RETURNING failed_attempts`,
+      { replacements: { userId, at, max: MAX_FAILED_ATTEMPTS }, type: QueryTypes.SELECT },
+    );
+    return rows[0]?.failed_attempts ?? null;
+  },
+
+  /**
+   * A reserved attempt failed. Locks the account once MAX_FAILED_ATTEMPTS have failed in a row;
+   * the count guard means a correct password that reset the counter meanwhile wins.
+   */
+  async lockIfExhausted(userId: string, lockUntil: Date): Promise<void> {
+    await sequelize.query(
+      `UPDATE users SET locked_until = :lockUntil, updated_at = now()
+       WHERE id = :userId AND failed_attempts >= :max AND locked_until IS NULL`,
       { replacements: { userId, lockUntil, max: MAX_FAILED_ATTEMPTS } },
     );
   },
 
-  /** A correct password resets the lockout counter; `lastLoginAt` is set once a session exists. */
-  async recordPasswordSuccess(userId: string, lastLoginAt: Date | null): Promise<void> {
-    await User.update(
-      { failedAttempts: 0, lockedUntil: null, ...(lastLoginAt !== null && { lastLoginAt }) },
-      { where: { id: userId } },
+  /**
+   * A correct password resets the counter, but only if the account is not locked right now (a
+   * lock may have landed while the password was being verified). Returns false when locked; the
+   * caller must then refuse and create no session. `lastLoginAt` is set once a session exists.
+   */
+  async resetAttemptsUnlessLocked(
+    userId: string,
+    at: Date,
+    lastLoginAt: Date | null,
+    transaction?: Transaction,
+  ): Promise<boolean> {
+    const rows = await sequelize.query<{ id: string }>(
+      `UPDATE users SET
+         failed_attempts = 0,
+         locked_until = NULL,
+         last_login_at = COALESCE(:lastLoginAt, last_login_at),
+         updated_at = now()
+       WHERE id = :userId AND (locked_until IS NULL OR locked_until <= :at)
+       RETURNING id`,
+      {
+        replacements: { userId, at, lastLoginAt },
+        type: QueryTypes.SELECT,
+        ...(transaction && { transaction }),
+      },
     );
+    return rows.length === 1;
   },
 
   createSession(s: NewSession, transaction: Transaction): Promise<Session> {
@@ -103,11 +142,13 @@ export const authRepository = {
     await Session.update({ lastUsedAt: now }, { where: { id } });
   },
 
-  async revoke(id: string, reason: string, now: Date, transaction?: Transaction): Promise<void> {
-    await Session.update(
+  /** Returns whether this call revoked the session (false if it was already revoked). */
+  async revoke(id: string, reason: string, now: Date, transaction?: Transaction): Promise<boolean> {
+    const [count] = await Session.update(
       { revokedAt: now, revokeReason: reason },
       { where: { id, revokedAt: null }, transaction },
     );
+    return count === 1;
   },
 
   async revokeFamily(

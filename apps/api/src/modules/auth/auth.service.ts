@@ -8,7 +8,14 @@ import type { User } from '../users/users.models.ts';
 import type { Session, SessionScope } from './auth.models.ts';
 import { authRepository, type AuthRepository } from './auth.repository.ts';
 import { burnPasswordVerify, verifyPassword } from './password.ts';
-import { hashToken, randomToken, signAccessToken, signMfaPendingToken } from './tokens.ts';
+import {
+  hashToken,
+  randomToken,
+  signAccessToken,
+  signMfaPendingToken,
+  verifyAccessToken,
+  type AccessClaims,
+} from './tokens.ts';
 
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
@@ -47,6 +54,7 @@ export interface AuthServiceOptions {
 
 const invalidCredentials = () =>
   new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+const accountLocked = () => new AppError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked');
 const unauthenticated = () => new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
 
 function requiresMfa(roles: readonly RoleCode[]): boolean {
@@ -144,6 +152,9 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
       ? PRIVILEGED_SESSION_MS
       : EMPLOYEE_SESSION_MS;
     const session = await sequelize.transaction(async (transaction) => {
+      // A lock may have landed while the password was verified: refuse, and create no session.
+      if (!(await repo.resetAttemptsUnlessLocked(userId, at, at, transaction)))
+        throw accountLocked();
       const s = await repo.createSession(
         {
           userId,
@@ -171,7 +182,6 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
       );
       return s;
     });
-    await repo.recordPasswordSuccess(userId, at);
     return issue(session, refreshToken, at);
   }
 
@@ -188,12 +198,14 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
         await loginFailed(null, 'unknown_user', meta);
         throw invalidCredentials();
       }
-      if (user.lockedUntil !== null && user.lockedUntil.getTime() > at.getTime()) {
+      // Reserve the attempt atomically before the slow verify. This refuses locked accounts and
+      // bounds parallel guesses; the decision never relies on the row loaded above.
+      if ((await repo.reserveAttempt(user.id, at)) === null) {
         await loginFailed(user.id, 'locked', meta);
-        throw new AppError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked');
+        throw accountLocked();
       }
       if (!(await verifyPassword(user.passwordHash, password))) {
-        await repo.recordFailedAttempt(user.id, new Date(at.getTime() + LOCKOUT_MS));
+        await repo.lockIfExhausted(user.id, new Date(at.getTime() + LOCKOUT_MS));
         await loginFailed(user.id, 'bad_password', meta);
         throw invalidCredentials();
       }
@@ -204,17 +216,27 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
 
       if (user.mfaEnabled) {
         // Password step passed; the session is created after the TOTP step (Task 8).
-        await repo.recordPasswordSuccess(user.id, null);
+        if (!(await repo.resetAttemptsUnlessLocked(user.id, at, null))) {
+          await loginFailed(user.id, 'locked', meta);
+          throw accountLocked();
+        }
         return { kind: 'mfa_required', mfaPendingToken: await signMfaPendingToken(user.id) };
       }
       const roles = await repo.roleCodes(user.id);
+      const start = async (scope: SessionScope): Promise<IssuedSession> => {
+        try {
+          return await startSession(user.id, roles, scope, meta);
+        } catch (err) {
+          if (err instanceof AppError && err.code === 'ACCOUNT_LOCKED') {
+            await loginFailed(user.id, 'locked', meta);
+          }
+          throw err;
+        }
+      };
       if (requiresMfa(roles)) {
-        return {
-          kind: 'mfa_enrollment_required',
-          session: await startSession(user.id, roles, 'MFA_ENROLL', meta),
-        };
+        return { kind: 'mfa_enrollment_required', session: await start('MFA_ENROLL') };
       }
-      const session = await startSession(user.id, roles, 'FULL', meta);
+      const session = await start('FULL');
       return { kind: 'session', me: await buildMe(user), session };
     },
 
@@ -298,9 +320,29 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
       return buildMe(user);
     },
 
-    async logout(userId: string, sessionId: string, meta: RequestMeta): Promise<void> {
+    /**
+     * Revokes the caller's session, identified by the access token or, when that is missing or
+     * expired, by the refresh token. Does nothing if neither identifies a session.
+     */
+    async logout(
+      tokens: { accessToken?: string | undefined; refreshToken?: string | undefined },
+      meta: RequestMeta,
+    ): Promise<void> {
+      let target: AccessClaims | null = null;
+      if (tokens.accessToken) {
+        target = await verifyAccessToken(tokens.accessToken).catch(() => null);
+      }
+      if (!target && tokens.refreshToken) {
+        const hash = hashToken(tokens.refreshToken);
+        const s =
+          (await repo.findSessionByTokenHash(hash)) ??
+          (await repo.findSessionByPreviousTokenHash(hash));
+        if (s) target = { userId: s.userId, sessionId: s.id };
+      }
+      if (!target) return;
+      const { userId, sessionId } = target;
       await sequelize.transaction(async (transaction) => {
-        await repo.revoke(sessionId, 'logout', now(), transaction);
+        if (!(await repo.revoke(sessionId, 'logout', now(), transaction))) return;
         await audit.record(
           {
             action: 'auth.logout',

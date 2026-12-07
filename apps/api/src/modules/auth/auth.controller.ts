@@ -67,9 +67,16 @@ export function authController(service: AuthService) {
     res.json({ refreshed: true });
   };
 
+  /** Always clears the cookies and returns 204, even when no session could be identified. */
   const logout: RequestHandler = async (req, res) => {
-    const { userId, sessionId } = requireAuth(req);
-    await service.logout(userId, sessionId, meta(req));
+    const cookie = (name: string): string | undefined => {
+      const v: unknown = req.cookies?.[name];
+      return typeof v === 'string' && v !== '' ? v : undefined;
+    };
+    await service.logout(
+      { accessToken: cookie(COOKIE.access), refreshToken: cookie(COOKIE.refresh) },
+      meta(req),
+    );
     clearAuthCookies(res);
     res.status(204).end();
   };
