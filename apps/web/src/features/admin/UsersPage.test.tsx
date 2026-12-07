@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -20,8 +20,12 @@ const existing: UserDto = {
 };
 
 function mockUsersApi() {
-  const calls: { create?: unknown; roles?: unknown; disable?: unknown } = {};
+  const calls: { create?: unknown; roles?: unknown; disable?: unknown; me: number } = { me: 0 };
   server.use(
+    http.get('/api/v1/auth/me', () => {
+      calls.me += 1;
+      return HttpResponse.json(makeMe(['SUPER_ADMIN']));
+    }),
     http.get('/api/v1/users', () =>
       HttpResponse.json({ data: [existing], meta: { page: 1, pageSize: 25, total: 1 } }),
     ),
@@ -88,6 +92,8 @@ describe('UsersPage', () => {
 
     await screen.findByText('Roles updated for payroll@example.test');
     expect(calls.roles).toEqual({ roles: ['BOOKKEEPER'], reason: 'Moved to accounting' });
+    // The signed-in user is refetched in case they changed their own roles.
+    await waitFor(() => expect(calls.me).toBeGreaterThan(0));
   });
 
   it('disables a user with a reason', async () => {
@@ -103,5 +109,6 @@ describe('UsersPage', () => {
 
     await screen.findByText('payroll@example.test disabled');
     expect(calls.disable).toEqual({ reason: 'Left the company' });
+    await waitFor(() => expect(calls.me).toBeGreaterThan(0));
   });
 });

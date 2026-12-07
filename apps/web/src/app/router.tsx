@@ -1,23 +1,53 @@
+import { lazy, Suspense, type ComponentType, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router';
-import { FullPageLoader } from '@/components/app/common';
-import { AuditLogPage } from '@/features/admin/AuditLogPage';
-import { CompanySettingsPage } from '@/features/admin/CompanySettingsPage';
-import { RolesPage } from '@/features/admin/RolesPage';
-import { UsersPage } from '@/features/admin/UsersPage';
-import { ActivatePage } from '@/features/auth/ActivatePage';
+import { FullPageLoader, InlineLoader } from '@/components/app/common';
 import { useMe } from '@/features/auth/api';
 import { LoginPage } from '@/features/auth/LoginPage';
-import { MfaEnrollPage } from '@/features/auth/MfaEnrollPage';
-import { MfaVerifyPage } from '@/features/auth/MfaVerifyPage';
 import { RequireAuth } from '@/features/auth/RequireAuth';
 import { RequirePermission } from '@/features/auth/RequirePermission';
-import { BookkeepingDashboard } from '@/features/dashboard/BookkeepingDashboard';
-import { EmployeeHome } from '@/features/dashboard/EmployeeHome';
-import { HrDashboard } from '@/features/dashboard/HrDashboard';
-import { PayrollDashboard } from '@/features/dashboard/PayrollDashboard';
 import { AppShell } from '@/layouts/AppShell';
 import { EmployeeShell } from '@/layouts/EmployeeShell';
 import { landingPath } from '@/lib/nav';
+
+/** React.lazy for a named export, so each page lands in its own chunk. */
+function lazyPage<M extends Record<string, unknown>, K extends keyof M>(
+  load: () => Promise<M>,
+  name: K,
+) {
+  return lazy(async () => ({ default: (await load())[name] as ComponentType }));
+}
+
+// Sign-in stays in the main chunk: it is the first page most visits see.
+const MfaVerifyPage = lazyPage(() => import('@/features/auth/MfaVerifyPage'), 'MfaVerifyPage');
+const MfaEnrollPage = lazyPage(() => import('@/features/auth/MfaEnrollPage'), 'MfaEnrollPage');
+const ActivatePage = lazyPage(() => import('@/features/auth/ActivatePage'), 'ActivatePage');
+const HrDashboard = lazyPage(() => import('@/features/dashboard/HrDashboard'), 'HrDashboard');
+const PayrollDashboard = lazyPage(
+  () => import('@/features/dashboard/PayrollDashboard'),
+  'PayrollDashboard',
+);
+const BookkeepingDashboard = lazyPage(
+  () => import('@/features/dashboard/BookkeepingDashboard'),
+  'BookkeepingDashboard',
+);
+const EmployeeHome = lazyPage(() => import('@/features/dashboard/EmployeeHome'), 'EmployeeHome');
+const UsersPage = lazyPage(() => import('@/features/admin/UsersPage'), 'UsersPage');
+const RolesPage = lazyPage(() => import('@/features/admin/RolesPage'), 'RolesPage');
+const CompanySettingsPage = lazyPage(
+  () => import('@/features/admin/CompanySettingsPage'),
+  'CompanySettingsPage',
+);
+const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
+
+/** Full-screen pages (sign-in flow) load behind a full-page spinner. */
+function standalone(node: ReactNode) {
+  return <Suspense fallback={<FullPageLoader />}>{node}</Suspense>;
+}
+
+/** Pages inside a shell keep the shell on screen while their chunk loads. */
+function inShell(node: ReactNode) {
+  return <Suspense fallback={<InlineLoader />}>{node}</Suspense>;
+}
 
 /** `/` sends a signed-in user to their role's landing page. */
 function LandingRedirect() {
@@ -28,9 +58,9 @@ function LandingRedirect() {
 
 export const routes: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
-  { path: '/login/mfa', element: <MfaVerifyPage /> },
-  { path: '/login/mfa-enroll', element: <MfaEnrollPage /> },
-  { path: '/activate', element: <ActivatePage /> },
+  { path: '/login/mfa', element: standalone(<MfaVerifyPage />) },
+  { path: '/login/mfa-enroll', element: standalone(<MfaEnrollPage />) },
+  { path: '/activate', element: standalone(<ActivatePage />) },
   {
     element: <RequireAuth />,
     children: [
@@ -42,7 +72,7 @@ export const routes: RouteObject[] = [
             path: '/hr',
             element: (
               <RequirePermission anyRole={['SUPER_ADMIN']}>
-                <HrDashboard />
+                {inShell(<HrDashboard />)}
               </RequirePermission>
             ),
           },
@@ -50,7 +80,7 @@ export const routes: RouteObject[] = [
             path: '/payroll',
             element: (
               <RequirePermission anyRole={['PAYROLL_OFFICER', 'SUPER_ADMIN']}>
-                <PayrollDashboard />
+                {inShell(<PayrollDashboard />)}
               </RequirePermission>
             ),
           },
@@ -58,7 +88,7 @@ export const routes: RouteObject[] = [
             path: '/bookkeeping',
             element: (
               <RequirePermission anyRole={['BOOKKEEPER', 'SUPER_ADMIN']}>
-                <BookkeepingDashboard />
+                {inShell(<BookkeepingDashboard />)}
               </RequirePermission>
             ),
           },
@@ -66,7 +96,7 @@ export const routes: RouteObject[] = [
             path: '/hr/users',
             element: (
               <RequirePermission permission="user:read">
-                <UsersPage />
+                {inShell(<UsersPage />)}
               </RequirePermission>
             ),
           },
@@ -74,7 +104,7 @@ export const routes: RouteObject[] = [
             path: '/hr/roles',
             element: (
               <RequirePermission permission="role:read">
-                <RolesPage />
+                {inShell(<RolesPage />)}
               </RequirePermission>
             ),
           },
@@ -82,7 +112,7 @@ export const routes: RouteObject[] = [
             path: '/hr/company',
             element: (
               <RequirePermission permission="company:read">
-                <CompanySettingsPage />
+                {inShell(<CompanySettingsPage />)}
               </RequirePermission>
             ),
           },
@@ -90,7 +120,7 @@ export const routes: RouteObject[] = [
             path: '/hr/audit',
             element: (
               <RequirePermission permission="audit:read">
-                <AuditLogPage />
+                {inShell(<AuditLogPage />)}
               </RequirePermission>
             ),
           },
@@ -98,7 +128,7 @@ export const routes: RouteObject[] = [
       },
       {
         element: <EmployeeShell />,
-        children: [{ path: '/me', element: <EmployeeHome /> }],
+        children: [{ path: '/me', element: inShell(<EmployeeHome />) }],
       },
     ],
   },

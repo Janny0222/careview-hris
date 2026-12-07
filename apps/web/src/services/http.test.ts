@@ -1,5 +1,8 @@
 import { http as mswHttp, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient } from '@tanstack/react-query';
+import { meQueryKey } from '@/features/auth/api';
+import { makeMe } from '@/test/fixtures';
 import { server } from '@/test/server';
 import { http, setUnauthorizedHandler } from './http';
 
@@ -125,6 +128,56 @@ describe('http', () => {
     await expect(http.get('/auth/me')).rejects.toMatchObject({ response: { status: 401 } });
     expect(meCalls).toBe(2);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not refresh, replay or sign out on a 401 MFA_INVALID from enroll/confirm', async () => {
+    const queryClient = new QueryClient();
+    const me = makeMe(['SUPER_ADMIN']);
+    queryClient.setQueryData(meQueryKey, me);
+    // The same handler the app's providers register.
+    setUnauthorizedHandler(() => queryClient.setQueryData(meQueryKey, null));
+    let confirmCalls = 0;
+    let refreshCalls = 0;
+    server.use(
+      mswHttp.post('/api/v1/auth/mfa/enroll/confirm', () => {
+        confirmCalls += 1;
+        return HttpResponse.json(
+          { error: { code: 'MFA_INVALID', message: 'Invalid verification code', correlationId: 'c' } },
+          { status: 401 },
+        );
+      }),
+      mswHttp.post('/api/v1/auth/refresh', () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ refreshed: true });
+      }),
+    );
+
+    await expect(http.post('/auth/mfa/enroll/confirm', { code: '123456' })).rejects.toMatchObject({
+      response: { status: 401 },
+    });
+    expect(confirmCalls).toBe(1);
+    expect(refreshCalls).toBe(0);
+    expect(queryClient.getQueryData(meQueryKey)).toEqual(me);
+  });
+
+  it('still refreshes exactly once on a 401 UNAUTHENTICATED', async () => {
+    let calls = 0;
+    let refreshCalls = 0;
+    server.use(
+      mswHttp.post('/api/v1/auth/mfa/enroll/confirm', () => {
+        calls += 1;
+        return calls === 1 ? unauthorized() : HttpResponse.json({ recoveryCodes: [] });
+      }),
+      mswHttp.post('/api/v1/auth/refresh', () => {
+        refreshCalls += 1;
+        return HttpResponse.json({ refreshed: true });
+      }),
+    );
+
+    const res = await http.post('/auth/mfa/enroll/confirm', { code: '123456' });
+    expect(res.data).toEqual({ recoveryCodes: [] });
+    expect(refreshCalls).toBe(1);
+    expect(calls).toBe(2);
   });
 
   it.each(['/auth/login', '/auth/logout', '/auth/refresh', '/auth/mfa/verify-login'])(

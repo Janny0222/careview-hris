@@ -1,5 +1,6 @@
 import type { AuditAction, PermissionKey, RoleCode } from '@careview/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { meQueryKey } from '@/features/auth/api';
 import { http, type ListResponse } from '@/services/http';
 
 // Response shapes mirror the API DTOs (apps/api: UserDto, CompanyDto, SettingDto, audit toDto).
@@ -90,6 +91,16 @@ function useInvalidateUsers() {
   return () => queryClient.invalidateQueries({ queryKey: usersKey });
 }
 
+/** Users plus the signed-in user: an admin may have just changed their own roles or status. */
+function useInvalidateUsersAndMe() {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: usersKey }),
+      queryClient.invalidateQueries({ queryKey: meQueryKey }),
+    ]);
+}
+
 export function useCreateUser() {
   const invalidate = useInvalidateUsers();
   return useMutation({
@@ -100,7 +111,7 @@ export function useCreateUser() {
 }
 
 export function useAssignRoles() {
-  const invalidate = useInvalidateUsers();
+  const invalidate = useInvalidateUsersAndMe();
   return useMutation({
     mutationFn: async ({ id, ...body }: { id: string; roles: RoleCode[]; reason: string }) =>
       (await http.put<{ roles: RoleCode[] }>(`/users/${id}/roles`, body)).data,
@@ -109,7 +120,7 @@ export function useAssignRoles() {
 }
 
 export function useSetUserStatus() {
-  const invalidate = useInvalidateUsers();
+  const invalidate = useInvalidateUsersAndMe();
   return useMutation({
     mutationFn: async ({
       id,

@@ -6,7 +6,7 @@ export const http = axios.create({ baseURL: '/api/v1', withCredentials: true });
 const MUTATING = new Set(['post', 'put', 'patch', 'delete']);
 
 /**
- * A 401 from these means "wrong credentials / code / token", not "access token expired", so it
+ * Defense in depth on top of the UNAUTHENTICATED code check below: a 401 from these means "wrong credentials / code / token", not "access token expired", so it
  * is passed straight to the caller. Refreshing on them would loop or mask the real error.
  */
 const NO_REFRESH = new Set([
@@ -71,7 +71,11 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
     throw error;
   }
   const config = error.config as RetryableConfig;
-  if (NO_REFRESH.has(pathOf(config))) throw error;
+  // Only a missing/expired session is worth a refresh. Other 401 codes (MFA_INVALID on
+  // enroll/confirm, INVALID_CREDENTIALS, ...) mean "wrong input": refreshing would rotate the
+  // token for nothing and replaying would fail again and sign the user out.
+  const code = (error.response.data as { error?: { code?: unknown } } | undefined)?.error?.code;
+  if (code !== 'UNAUTHENTICATED' || NO_REFRESH.has(pathOf(config))) throw error;
   if (config._retried) {
     unauthorizedHandler?.();
     throw error;
