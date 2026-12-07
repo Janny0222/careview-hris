@@ -1,11 +1,14 @@
 import {
   DataTypes,
+  literal,
   Model,
   type CreationOptional,
   type InferAttributes,
   type InferCreationAttributes,
 } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
+
+export type SessionScope = 'FULL' | 'MFA_ENROLL';
 
 export class Session extends Model<InferAttributes<Session>, InferCreationAttributes<Session>> {
   declare id: CreationOptional<string>;
@@ -20,6 +23,7 @@ export class Session extends Model<InferAttributes<Session>, InferCreationAttrib
   declare revokeReason: CreationOptional<string | null>;
   declare ip: CreationOptional<string | null>;
   declare userAgent: CreationOptional<string | null>;
+  declare scope: CreationOptional<SessionScope>;
   declare createdAt: CreationOptional<Date>;
   declare updatedAt: CreationOptional<Date>;
   declare createdBy: CreationOptional<string | null>;
@@ -28,7 +32,8 @@ export class Session extends Model<InferAttributes<Session>, InferCreationAttrib
 
 Session.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     userId: { type: DataTypes.UUID, allowNull: false },
     refreshTokenHash: { type: DataTypes.TEXT, allowNull: false, unique: true },
     previousTokenHash: { type: DataTypes.TEXT, allowNull: true },
@@ -40,6 +45,7 @@ Session.init(
     revokeReason: { type: DataTypes.TEXT, allowNull: true },
     ip: { type: DataTypes.TEXT, allowNull: true },
     userAgent: { type: DataTypes.TEXT, allowNull: true },
+    scope: { type: DataTypes.TEXT, allowNull: false, defaultValue: 'FULL' },
     createdAt: DataTypes.DATE,
     updatedAt: DataTypes.DATE,
     createdBy: { type: DataTypes.UUID, allowNull: true },
@@ -61,7 +67,8 @@ export class RecoveryCode extends Model<
 
 RecoveryCode.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     userId: { type: DataTypes.UUID, allowNull: false },
     codeHash: { type: DataTypes.TEXT, allowNull: false },
     usedAt: { type: DataTypes.DATE, allowNull: true },

@@ -1,5 +1,6 @@
 import {
   DataTypes,
+  literal,
   Model,
   type CreationOptional,
   type InferAttributes,
@@ -20,7 +21,8 @@ export class Role extends Model<InferAttributes<Role>, InferCreationAttributes<R
 
 Role.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     code: { type: DataTypes.TEXT, allowNull: false, unique: true },
     name: { type: DataTypes.TEXT, allowNull: false },
     isSystem: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
@@ -48,7 +50,8 @@ export class Permission extends Model<
 
 Permission.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     key: { type: DataTypes.TEXT, allowNull: false, unique: true },
     description: { type: DataTypes.TEXT, allowNull: false },
     isSensitive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },

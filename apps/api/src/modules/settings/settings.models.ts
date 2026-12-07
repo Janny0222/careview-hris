@@ -1,5 +1,6 @@
 import {
   DataTypes,
+  literal,
   Model,
   type CreationOptional,
   type InferAttributes,
@@ -27,7 +28,8 @@ export class Company extends Model<InferAttributes<Company>, InferCreationAttrib
 
 Company.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     legalName: { type: DataTypes.TEXT, allowNull: false },
     tradeName: { type: DataTypes.TEXT, allowNull: true },
     address: { type: DataTypes.TEXT, allowNull: true },

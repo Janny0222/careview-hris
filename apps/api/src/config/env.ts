@@ -16,6 +16,8 @@ const schema = z
     CORS_ORIGIN: z.string().min(1),
     DEMO_PASSWORD: z.string().min(1).optional(),
     ARGON2_MEMORY_COST: z.coerce.number().int().positive().default(19456),
+    ARGON2_TIME_COST: z.coerce.number().int().positive().default(2),
+    ARGON2_PARALLELISM: z.coerce.number().int().positive().default(1),
   })
   .refine((e) => !(e.NODE_ENV === 'production' && e.DEMO_PASSWORD !== undefined), {
     message: 'DEMO_PASSWORD must not be set when NODE_ENV=production',

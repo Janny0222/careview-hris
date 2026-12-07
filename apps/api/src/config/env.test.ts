@@ -18,6 +18,8 @@ describe('parseEnv', () => {
     expect(env.PORT).toBe(4000);
     expect(env.MFA_ISSUER).toBe('Careview HRIS');
     expect(env.ARGON2_MEMORY_COST).toBe(19456);
+    expect(env.ARGON2_TIME_COST).toBe(2);
+    expect(env.ARGON2_PARALLELISM).toBe(1);
   });
 
   it('fails when JWT_SECRET is shorter than 32', () => {

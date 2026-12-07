@@ -156,14 +156,14 @@ describe('getAuditContext', () => {
   it('reads user, ip and correlation id defensively', () => {
     const base = { ip: '9.9.9.9', id: 'cid' } as never;
     expect(getAuditContext(base)).toEqual({ actorUserId: null, actorIp: '9.9.9.9', correlationId: 'cid' });
-    expect(getAuditContext({ ...(base as object), user: { id: ACTOR } } as never).actorUserId).toBe(ACTOR);
+    expect(getAuditContext({ ...(base as object), auth: { userId: ACTOR, sessionId: 's1' } } as never).actorUserId).toBe(ACTOR);
   });
 
-  it('createApp exposes req.auditContext reflecting later-set req.user', async () => {
+  it('createApp exposes req.auditContext reflecting later-set req.auth', async () => {
     const app = createApp({
       extraRoutes: (r) => {
         r.use((req, _res, next) => {
-          req.user = { id: ACTOR };
+          req.auth = { userId: ACTOR, sessionId: 's1' };
           next();
         });
         r.get('/ctx', (req, res) => res.json(req.auditContext));

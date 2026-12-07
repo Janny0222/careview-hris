@@ -1,0 +1,358 @@
+import { randomUUID } from 'node:crypto';
+import { PRIVILEGED_ROLES, type MeDto, type RoleCode } from '@careview/shared';
+import { LRUCache } from 'lru-cache';
+import { sequelize } from '../../db/sequelize.ts';
+import { AppError } from '../../utils/app-error.ts';
+import { auditService, type AuditService } from '../audit/index.ts';
+import type { User } from '../users/users.models.ts';
+import type { Session, SessionScope } from './auth.models.ts';
+import { authRepository, type AuthRepository } from './auth.repository.ts';
+import { burnPasswordVerify, verifyPassword } from './password.ts';
+import { hashToken, randomToken, signAccessToken, signMfaPendingToken } from './tokens.ts';
+
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+export const LOCKOUT_MS = 15 * MINUTE;
+export const PRIVILEGED_SESSION_MS = 8 * HOUR;
+export const EMPLOYEE_SESSION_MS = 7 * 24 * HOUR;
+export const IDLE_TIMEOUT_MS = 8 * HOUR;
+export const REFRESH_GRACE_MS = 10 * 1000;
+/** `last_used_at` is written at most this often by `authenticate`. */
+const TOUCH_THROTTLE_MS = MINUTE;
+
+export interface RequestMeta {
+  ip?: string | undefined;
+  userAgent?: string | undefined;
+  correlationId: string;
+}
+
+export interface IssuedSession {
+  sessionId: string;
+  accessToken: string;
+  refreshToken: string;
+  /** Remaining absolute lifetime of the session. */
+  sessionMaxAgeMs: number;
+}
+
+export type LoginResult =
+  | { kind: 'session'; me: MeDto; session: IssuedSession }
+  | { kind: 'mfa_enrollment_required'; session: IssuedSession }
+  | { kind: 'mfa_required'; mfaPendingToken: string };
+
+export interface AuthServiceOptions {
+  now?: () => Date;
+  audit?: AuditService;
+  repo?: AuthRepository;
+}
+
+const invalidCredentials = () =>
+  new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
+const unauthenticated = () => new AppError(401, 'UNAUTHENTICATED', 'Authentication required');
+
+function requiresMfa(roles: readonly RoleCode[]): boolean {
+  return roles.some((r) => PRIVILEGED_ROLES.includes(r));
+}
+
+export function createAuthService(opts: AuthServiceOptions = {}) {
+  const now = opts.now ?? (() => new Date());
+  const audit = opts.audit ?? auditService;
+  const repo = opts.repo ?? authRepository;
+
+  /**
+   * Grace cache for the refresh-token race (two tabs refreshing at once): session id -> the
+   * plaintext of its latest refresh token, kept for 10 s so a request presenting the immediately
+   * previous token gets the current pair instead of tripping reuse detection.
+   *
+   * Single-process limitation: this lives in this process's memory. With several API processes,
+   * a grace request that lands on another process misses the cache and gets a 401 (without
+   * revoking anything), so that client has to log in again.
+   */
+  const grace = new LRUCache<string, { refreshToken: string }>({
+    max: 10_000,
+    ttl: REFRESH_GRACE_MS,
+    // Read the (injectable) clock on every check instead of caching it.
+    ttlResolution: 0,
+    perf: { now: () => now().getTime() },
+  });
+
+  function isActive(s: Session, at: Date): boolean {
+    return (
+      s.revokedAt === null &&
+      s.expiresAt.getTime() > at.getTime() &&
+      s.lastUsedAt.getTime() + IDLE_TIMEOUT_MS >= at.getTime()
+    );
+  }
+
+  async function isUserActive(userId: string): Promise<boolean> {
+    return (await repo.findUserById(userId))?.status === 'ACTIVE';
+  }
+
+  async function issue(s: Session, refreshToken: string, at: Date): Promise<IssuedSession> {
+    return {
+      sessionId: s.id,
+      accessToken: await signAccessToken({ userId: s.userId, sessionId: s.id }),
+      refreshToken,
+      sessionMaxAgeMs: s.expiresAt.getTime() - at.getTime(),
+    };
+  }
+
+  async function buildMe(user: User): Promise<MeDto> {
+    const [roles, permissions] = await Promise.all([
+      repo.roleCodes(user.id),
+      repo.permissionKeys(user.id),
+    ]);
+    return {
+      id: user.id,
+      email: user.email,
+      roles,
+      permissions,
+      mfaEnabled: user.mfaEnabled,
+      mustEnrollMfa: requiresMfa(roles) && !user.mfaEnabled,
+    };
+  }
+
+  async function loginFailed(
+    actorUserId: string | null,
+    reason: string,
+    meta: RequestMeta,
+  ): Promise<void> {
+    // Never include the password or the submitted email.
+    await audit.record({
+      action: 'auth.login_failed',
+      resourceType: 'user',
+      ...(actorUserId !== null && { resourceId: actorUserId }),
+      actorUserId,
+      actorIp: meta.ip,
+      correlationId: meta.correlationId,
+      after: { reason },
+    });
+  }
+
+  /**
+   * Creates a session (a new refresh family) and audits `auth.login`. Lifetime: 8 h if the user
+   * holds any role other than EMPLOYEE, otherwise (including no roles) 7 days.
+   */
+  async function startSession(
+    userId: string,
+    roles: readonly RoleCode[],
+    scope: SessionScope,
+    meta: RequestMeta,
+  ): Promise<IssuedSession> {
+    const at = now();
+    const refreshToken = randomToken();
+    const lifetime = roles.some((r) => r !== 'EMPLOYEE')
+      ? PRIVILEGED_SESSION_MS
+      : EMPLOYEE_SESSION_MS;
+    const session = await sequelize.transaction(async (transaction) => {
+      const s = await repo.createSession(
+        {
+          userId,
+          refreshTokenHash: hashToken(refreshToken),
+          familyId: randomUUID(),
+          expiresAt: new Date(at.getTime() + lifetime),
+          lastUsedAt: at,
+          scope,
+          ip: meta.ip ?? null,
+          userAgent: meta.userAgent ?? null,
+        },
+        transaction,
+      );
+      await audit.record(
+        {
+          action: 'auth.login',
+          resourceType: 'session',
+          resourceId: s.id,
+          actorUserId: userId,
+          actorIp: meta.ip,
+          correlationId: meta.correlationId,
+          after: { scope },
+        },
+        { transaction },
+      );
+      return s;
+    });
+    await repo.recordPasswordSuccess(userId, at);
+    return issue(session, refreshToken, at);
+  }
+
+  return {
+    /** Exposed for the MFA verify-login step (Task 8), which creates the session itself. */
+    startSession,
+
+    async login(email: string, password: string, meta: RequestMeta): Promise<LoginResult> {
+      const at = now();
+      const user = await repo.findUserByEmail(email);
+      if (!user) {
+        // Same work as a wrong password so response timing does not reveal unknown emails.
+        await burnPasswordVerify(password);
+        await loginFailed(null, 'unknown_user', meta);
+        throw invalidCredentials();
+      }
+      if (user.lockedUntil !== null && user.lockedUntil.getTime() > at.getTime()) {
+        await loginFailed(user.id, 'locked', meta);
+        throw new AppError(423, 'ACCOUNT_LOCKED', 'Account is temporarily locked');
+      }
+      if (!(await verifyPassword(user.passwordHash, password))) {
+        await repo.recordFailedAttempt(user.id, new Date(at.getTime() + LOCKOUT_MS));
+        await loginFailed(user.id, 'bad_password', meta);
+        throw invalidCredentials();
+      }
+      if (user.status !== 'ACTIVE') {
+        await loginFailed(user.id, 'disabled', meta);
+        throw invalidCredentials();
+      }
+
+      if (user.mfaEnabled) {
+        // Password step passed; the session is created after the TOTP step (Task 8).
+        await repo.recordPasswordSuccess(user.id, null);
+        return { kind: 'mfa_required', mfaPendingToken: await signMfaPendingToken(user.id) };
+      }
+      const roles = await repo.roleCodes(user.id);
+      if (requiresMfa(roles)) {
+        return {
+          kind: 'mfa_enrollment_required',
+          session: await startSession(user.id, roles, 'MFA_ENROLL', meta),
+        };
+      }
+      const session = await startSession(user.id, roles, 'FULL', meta);
+      return { kind: 'session', me: await buildMe(user), session };
+    },
+
+    /** Rotates the refresh token (rotation algorithm from the Task 7 brief). */
+    async refresh(token: string, meta: RequestMeta): Promise<IssuedSession> {
+      const at = now();
+      const hash = hashToken(token);
+
+      const current = await repo.findSessionByTokenHash(hash);
+      if (current) {
+        if (!isActive(current, at) || !(await isUserActive(current.userId))) {
+          throw unauthenticated();
+        }
+        const next = randomToken();
+        if (await repo.rotate(current.id, hash, hashToken(next), at)) {
+          grace.set(current.id, { refreshToken: next });
+          return issue(current, next, at);
+        }
+        // Lost a concurrent rotation: the presented token is now the previous one.
+      }
+
+      const prev = await repo.findSessionByPreviousTokenHash(hash);
+      if (!prev || prev.revokedAt !== null || prev.rotatedAt === null) throw unauthenticated();
+
+      if (at.getTime() - prev.rotatedAt.getTime() <= REFRESH_GRACE_MS) {
+        const cached = grace.get(prev.id);
+        if (
+          !cached ||
+          hashToken(cached.refreshToken) !== prev.refreshTokenHash ||
+          !isActive(prev, at) ||
+          !(await isUserActive(prev.userId))
+        ) {
+          // Cannot prove this is the two-tab race; refuse without revoking.
+          throw unauthenticated();
+        }
+        await repo.touch(prev.id, at);
+        return issue(prev, cached.refreshToken, at);
+      }
+
+      // An old token came back after the grace window: assume theft and kill the family.
+      const revokedSessionIds = await sequelize.transaction(async (transaction) => {
+        const ids = await repo.revokeFamily(prev.familyId, 'refresh_reuse', at, transaction);
+        await audit.record(
+          {
+            action: 'auth.refresh_reuse_detected',
+            resourceType: 'session',
+            resourceId: prev.id,
+            actorUserId: null,
+            actorIp: meta.ip,
+            correlationId: meta.correlationId,
+            after: { userId: prev.userId, familyId: prev.familyId, revokedSessionIds: ids },
+          },
+          { transaction },
+        );
+        return ids;
+      });
+      for (const id of revokedSessionIds) grace.delete(id);
+      throw unauthenticated();
+    },
+
+    /**
+     * Validates the session behind an access token: it must exist, belong to the user, be neither
+     * revoked nor expired (absolute or idle), and the user must be ACTIVE.
+     */
+    async authenticate(userId: string, sessionId: string): Promise<Session> {
+      const at = now();
+      const session = await repo.findSessionById(sessionId);
+      if (!session || session.userId !== userId || !isActive(session, at)) {
+        throw unauthenticated();
+      }
+      if (!(await isUserActive(userId))) throw unauthenticated();
+      if (at.getTime() - session.lastUsedAt.getTime() >= TOUCH_THROTTLE_MS) {
+        await repo.touch(session.id, at);
+      }
+      return session;
+    },
+
+    async me(userId: string): Promise<MeDto> {
+      const user = await repo.findUserById(userId);
+      if (!user) throw unauthenticated();
+      return buildMe(user);
+    },
+
+    async logout(userId: string, sessionId: string, meta: RequestMeta): Promise<void> {
+      await sequelize.transaction(async (transaction) => {
+        await repo.revoke(sessionId, 'logout', now(), transaction);
+        await audit.record(
+          {
+            action: 'auth.logout',
+            resourceType: 'session',
+            resourceId: sessionId,
+            actorUserId: userId,
+            actorIp: meta.ip,
+            correlationId: meta.correlationId,
+          },
+          { transaction },
+        );
+      });
+      grace.delete(sessionId);
+    },
+
+    /** Revokes every other active session of the caller. Returns how many were revoked. */
+    async revokeOtherSessions(
+      userId: string,
+      sessionId: string,
+      meta: RequestMeta,
+    ): Promise<number> {
+      const ids = await sequelize.transaction(async (transaction) => {
+        const revoked = await repo.revokeOthers(
+          userId,
+          sessionId,
+          'revoke_all',
+          now(),
+          transaction,
+        );
+        if (revoked.length > 0) {
+          await audit.record(
+            {
+              action: 'session.revoked',
+              resourceType: 'user',
+              resourceId: userId,
+              actorUserId: userId,
+              actorIp: meta.ip,
+              correlationId: meta.correlationId,
+              reason: 'revoke_all',
+              after: { revokedSessionIds: revoked },
+            },
+            { transaction },
+          );
+        }
+        return revoked;
+      });
+      for (const id of ids) grace.delete(id);
+      return ids.length;
+    },
+  };
+}
+
+export type AuthService = ReturnType<typeof createAuthService>;
+
+export const authService: AuthService = createAuthService();

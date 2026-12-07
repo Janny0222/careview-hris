@@ -1,5 +1,6 @@
 import {
   DataTypes,
+  literal,
   Model,
   type CreationOptional,
   type InferAttributes,
@@ -27,7 +28,8 @@ export class User extends Model<InferAttributes<User>, InferCreationAttributes<U
 
 User.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true },
+    // Without a defaultValue Sequelize sends id = NULL; this lets PostgreSQL generate it.
+    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: literal('uuidv7()') },
     email: { type: DataTypes.CITEXT, allowNull: false, unique: true },
     passwordHash: { type: DataTypes.TEXT, allowNull: false },
     status: { type: DataTypes.TEXT, allowNull: false, defaultValue: 'ACTIVE' },
