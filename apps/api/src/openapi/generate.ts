@@ -1,10 +1,9 @@
-import { readFileSync } from 'node:fs';
 import { OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { openApiRegistry } from './registry.ts';
+// A JSON import (not a runtime file read) so the bundled dist/ build carries the version.
+import pkg from '../../package.json' with { type: 'json' };
 
-const { version } = JSON.parse(
-  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
-) as { version: string };
+const { version } = pkg;
 
 /** Builds the OpenAPI 3.1 document from `routeRegistry` + `PUBLIC_ROUTES` and their zod schemas. */
 export function generateOpenApi() {

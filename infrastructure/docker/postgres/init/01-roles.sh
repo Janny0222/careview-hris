@@ -1,5 +1,5 @@
 #!/bin/sh
-# DEV ONLY init: roles, databases, grants. Passwords come from compose env (dev-only values).
+# Init: roles, databases, grants. Used by the dev and prod compose files and by CI; passwords come from env.
 set -e
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres <<SQL
 CREATE ROLE careview_migrator LOGIN PASSWORD '${CAREVIEW_MIGRATOR_PASSWORD}';

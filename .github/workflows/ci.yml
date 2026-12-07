@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres_ci_only # CI-only throwaway
+        # Host port 5434 matches the dev/test URLs baked into apps/api/vitest.config.ts.
+        ports:
+          - 5434:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    # DEV/CI-ONLY values (same throwaways as apps/api/.env.example); used by e2e's dev servers.
+    env:
+      NODE_ENV: development
+      DATABASE_URL: postgres://careview_app:app_dev_only@localhost:5434/careview
+      DATABASE_URL_MIGRATOR: postgres://careview_migrator:migrator_dev_only@localhost:5434/careview
+      DATABASE_URL_TEST: postgres://careview_app:app_dev_only@localhost:5434/careview_test
+      DATABASE_URL_TEST_MIGRATOR: postgres://careview_migrator:migrator_dev_only@localhost:5434/careview_test
+      JWT_SECRET: ci-only-jwt-secret-0123456789abcdef0123456789
+      DATA_ENCRYPTION_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+      CORS_ORIGIN: http://localhost:5173
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4 # version from package.json "packageManager"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm lint
+
+      - run: pnpm typecheck
+
+      # Service containers cannot mount the init script, so run the same script against it.
+      - name: Create database roles and databases
+        env:
+          POSTGRES_USER: postgres
+          PGHOST: localhost
+          PGPORT: '5434'
+          PGPASSWORD: postgres_ci_only
+          CAREVIEW_MIGRATOR_PASSWORD: migrator_dev_only
+          CAREVIEW_APP_PASSWORD: app_dev_only
+        run: sh infrastructure/docker/postgres/init/01-roles.sh
+
+      - run: pnpm test
+
+      - run: pnpm build
+
+      - name: Install Playwright Chromium
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: E2E
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: pnpm e2e
+
+      - name: Upload Playwright report
+        if: failure() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7

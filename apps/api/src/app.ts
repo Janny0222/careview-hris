@@ -64,6 +64,8 @@ export function createApp(deps: AppDeps = {}): express.Express {
   const logger = deps.logger ?? defaultLogger;
   const app = express();
   app.disable('x-powered-by');
+  // Behind nginx (TRUST_PROXY=1) so req.ip, the login rate limiter and audit actor_ip see the client.
+  if (env.TRUST_PROXY !== false) app.set('trust proxy', env.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
   app.use(express.json({ limit: '1mb' }));

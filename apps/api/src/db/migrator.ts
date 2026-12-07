@@ -1,20 +1,16 @@
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { QueryInterface, type Sequelize } from 'sequelize';
 import { SequelizeStorage, Umzug } from 'umzug';
+import { migrations } from './migrations/index.ts';
 import { createSequelize } from './sequelize.ts';
-
-const migrationsDir = fileURLToPath(new URL('./migrations/', import.meta.url));
 
 function buildMigrator(sequelize: Sequelize): Umzug<QueryInterface> {
   return new Umzug<QueryInterface>({
-    migrations: {
-      glob: ['*.ts', { cwd: migrationsDir }],
-      resolve: ({ name, path, context }) => ({
-        name,
-        up: async () => (await import(pathToFileURL(path as string).href)).up({ context }),
-        down: async () => (await import(pathToFileURL(path as string).href)).down({ context }),
-      }),
-    },
+    // An explicit list (not a glob) so the same migrations run from source and from the bundle.
+    migrations: migrations.map(({ name, up, down }) => ({
+      name,
+      up: ({ context }) => up({ context }),
+      down: ({ context }) => down({ context }),
+    })),
     context: sequelize.getQueryInterface(),
     storage: new SequelizeStorage({ sequelize, tableName: 'schema_migrations' }),
     logger: undefined,
