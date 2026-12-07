@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@careview/shared": "workspace:*",
+    "@careview/validation": "workspace:*",
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -20,6 +21,7 @@
     "helmet": "^8.3.0",
     "jose": "^6.3.0",
     "lru-cache": "^11.5.4",
+    "otplib": "^13.6.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",

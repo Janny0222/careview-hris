@@ -15,3 +15,17 @@ export const recoveryCodeSchema = z.object({
   code: z.string().min(8).max(32),
 });
 export type RecoveryCodeInput = z.infer<typeof recoveryCodeSchema>;
+
+/** `POST /auth/mfa/verify-login`: a TOTP code or a recovery code. */
+export const mfaVerifyLoginSchema = z.union([
+  totpSchema,
+  z.object({ recoveryCode: z.string().min(8).max(32) }),
+]);
+export type MfaVerifyLoginInput = z.infer<typeof mfaVerifyLoginSchema>;
+
+/** `POST /auth/mfa/disable`: an admin resetting another user's MFA. */
+export const mfaDisableSchema = z.object({
+  userId: z.uuid(),
+  reason: z.string().trim().min(1).max(500),
+});
+export type MfaDisableInput = z.infer<typeof mfaDisableSchema>;

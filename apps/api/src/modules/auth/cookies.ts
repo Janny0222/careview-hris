@@ -40,6 +40,10 @@ export function setMfaPendingCookie(res: Response, token: string): void {
   res.cookie(COOKIE.mfa, token, { ...OPTIONS.mfa, maxAge: MFA_PENDING_TTL_SECONDS * 1000 });
 }
 
+export function clearMfaPendingCookie(res: Response): void {
+  res.clearCookie(COOKIE.mfa, OPTIONS.mfa);
+}
+
 export function clearAuthCookies(res: Response): void {
   for (const key of Object.keys(COOKIE) as (keyof typeof COOKIE)[]) {
     res.clearCookie(COOKIE[key], OPTIONS[key]);

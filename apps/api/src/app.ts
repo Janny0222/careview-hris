@@ -18,6 +18,7 @@ import {
   authService as defaultAuthService,
   type AuthService,
 } from './modules/auth/index.ts';
+import { createMfaService, mfaRoutes, type MfaService } from './modules/auth/index.ts';
 import { healthRoutes } from './modules/health/health.routes.ts';
 import { logger as defaultLogger } from './utils/logger.ts';
 
@@ -27,6 +28,8 @@ export interface AppDeps {
   sequelize?: Sequelize;
   /** Auth service; tests inject one with a controllable clock. */
   authService?: AuthService;
+  /** MFA service; defaults to one sharing the auth service's clock. */
+  mfaService?: MfaService;
   /**
    * Rate limiter for POST /api/v1/auth/login. Defaults to a fresh in-memory limiter per app, so
    * each createApp() call (and each test) has its own counters.
@@ -49,12 +52,14 @@ export function createApp(deps: AppDeps = {}): express.Express {
   app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
   app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
   app.use('/api/v1', csrf);
+  const authService = deps.authService ?? defaultAuthService;
   app.use(
     '/api/v1/auth',
-    authRoutes(
-      deps.authService ?? defaultAuthService,
-      deps.loginRateLimiter ?? createLoginRateLimiter(),
-    ),
+    authRoutes(authService, deps.loginRateLimiter ?? createLoginRateLimiter()),
+  );
+  app.use(
+    '/api/v1/auth/mfa',
+    mfaRoutes(authService, deps.mfaService ?? createMfaService({ auth: authService })),
   );
   if (deps.extraRoutes) {
     const router = express.Router();

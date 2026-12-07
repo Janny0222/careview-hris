@@ -17,3 +17,5 @@ export {
 } from './tokens.ts';
 export { COOKIE } from './cookies.ts';
 export type { SessionScope } from './auth.models.ts';
+export { createMfaService, type MfaService, type MfaServiceOptions } from './mfa.service.ts';
+export { mfaRoutes } from './mfa.routes.ts';

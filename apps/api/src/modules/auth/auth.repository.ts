@@ -164,6 +164,20 @@ export const authRepository = {
     return rows.map((r) => r.id);
   },
 
+  /** Revokes every active session of a user. Returns the revoked session ids. */
+  async revokeAllForUser(
+    userId: string,
+    reason: string,
+    now: Date,
+    transaction: Transaction,
+  ): Promise<string[]> {
+    const [, rows] = await Session.update(
+      { revokedAt: now, revokeReason: reason },
+      { where: { userId, revokedAt: null }, returning: true, transaction },
+    );
+    return rows.map((r) => r.id);
+  },
+
   async revokeOthers(
     userId: string,
     keepSessionId: string,

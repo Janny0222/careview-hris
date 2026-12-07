@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PRIVILEGED_ROLES, type MeDto, type RoleCode } from '@careview/shared';
 import { LRUCache } from 'lru-cache';
+import type { Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
@@ -145,6 +146,8 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
     roles: readonly RoleCode[],
     scope: SessionScope,
     meta: RequestMeta,
+    /** Runs inside the session transaction, after the lock check and before the session insert. */
+    inTransaction?: (transaction: Transaction) => Promise<void>,
   ): Promise<IssuedSession> {
     const at = now();
     const refreshToken = randomToken();
@@ -155,6 +158,7 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
       // A lock may have landed while the password was verified: refuse, and create no session.
       if (!(await repo.resetAttemptsUnlessLocked(userId, at, at, transaction)))
         throw accountLocked();
+      await inTransaction?.(transaction);
       const s = await repo.createSession(
         {
           userId,
@@ -186,8 +190,10 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
   }
 
   return {
-    /** Exposed for the MFA verify-login step (Task 8), which creates the session itself. */
+    /** Exposed for the MFA service, which creates sessions after the second factor. */
     startSession,
+    /** The injected clock, shared so the MFA service measures TOTP time the same way. */
+    now,
 
     async login(email: string, password: string, meta: RequestMeta): Promise<LoginResult> {
       const at = now();
