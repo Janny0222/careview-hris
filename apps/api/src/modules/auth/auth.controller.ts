@@ -1,15 +1,10 @@
 import type { Request, RequestHandler, Response } from 'express';
-import { z } from 'zod';
+import { loginRequestSchema } from '@careview/validation';
 import { getAuditContext } from '../../middleware/audit-context.ts';
 import { AppError } from '../../utils/app-error.ts';
 import type { AuthService, IssuedSession, RequestMeta } from './auth.service.ts';
 import { clearAuthCookies, COOKIE, setMfaPendingCookie, setSessionCookies } from './cookies.ts';
 import { randomToken } from './tokens.ts';
-
-const loginBody = z.object({
-  email: z.string().trim().min(1).max(320),
-  password: z.string().min(1).max(1024),
-});
 
 const CSRF_TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -34,7 +29,7 @@ function sendSessionCookies(res: Response, s: IssuedSession, csrfToken: string):
 
 export function authController(service: AuthService) {
   const login: RequestHandler = async (req, res) => {
-    const parsed = loginBody.safeParse(req.body);
+    const parsed = loginRequestSchema.safeParse(req.body);
     if (!parsed.success) {
       // Paths and messages only, so submitted values are never echoed back.
       const details = parsed.error.issues.map((i) => ({ path: i.path, message: i.message }));

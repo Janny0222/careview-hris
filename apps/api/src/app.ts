@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
 import type { Sequelize } from 'sequelize';
-import { env } from './config/env.ts';
+import { env as defaultEnv, type Env } from './config/env.ts';
 import { sequelize as defaultSequelize } from './db/sequelize.ts';
 import { csrf } from './middleware/csrf.ts';
 import { errorHandler } from './middleware/error-handler.ts';
@@ -31,6 +31,7 @@ import {
   usersRoutes,
   type UsersService,
 } from './modules/users/index.ts';
+import { docsRoutes } from './openapi/docs-routes.ts';
 import { createRouteBinder } from './routes/route-binder.ts';
 import { healthRoutes } from './modules/health/health.routes.ts';
 import { logger as defaultLogger } from './utils/logger.ts';
@@ -38,6 +39,8 @@ import { logger as defaultLogger } from './utils/logger.ts';
 export { PUBLIC_ROUTES, routeRegistry, type RouteSpec } from './routes/registry.ts';
 
 export interface AppDeps {
+  /** Validated environment; tests inject one (e.g. NODE_ENV=production) instead of mutating process.env. */
+  env?: Env;
   logger?: Logger;
   /** Database used by /readyz; defaults to the app instance. */
   sequelize?: Sequelize;
@@ -57,6 +60,7 @@ export interface AppDeps {
 }
 
 export function createApp(deps: AppDeps = {}): express.Express {
+  const env = deps.env ?? defaultEnv;
   const logger = deps.logger ?? defaultLogger;
   const app = express();
   app.disable('x-powered-by');
@@ -68,6 +72,8 @@ export function createApp(deps: AppDeps = {}): express.Express {
   app.use(auditContext);
   app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
   app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
+  // API docs: never in production.
+  if (env.NODE_ENV !== 'production') app.use(docsRoutes());
   app.use('/api/v1', csrf);
   const authService = deps.authService ?? defaultAuthService;
   const mfaService = deps.mfaService ?? createMfaService({ auth: authService });

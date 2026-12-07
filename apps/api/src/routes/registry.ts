@@ -1,12 +1,35 @@
 import type { PermissionKey } from '@careview/shared';
+import {
+  activateSchema,
+  auditListQuerySchema,
+  loginRequestSchema,
+  assignRolesSchema,
+  createUserSchema,
+  listUsersQuerySchema,
+  mfaDisableSchema,
+  mfaVerifyLoginSchema,
+  settingKeySchema,
+  totpSchema,
+  updateCompanySchema,
+  updateSettingSchema,
+  updateUserSchema,
+  userStatusChangeSchema,
+} from '@careview/validation';
+import { z } from 'zod';
 import type { SessionScope } from '../modules/auth/auth.models.ts';
+import { listEnvelope, type RouteDocs } from './route-docs.ts';
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+const idParam = z.object({ id: z.uuid() });
+const settingKeyParam = z.object({ key: settingKeySchema });
 
 export interface RouteRef {
   method: HttpMethod;
   /** Full path, as Express sees it (e.g. `/api/v1/users/:id`). */
   path: string;
+  /** OpenAPI metadata: `generateOpenApi()` emits every route from this. */
+  docs: RouteDocs;
 }
 
 export type RouteSpec = RouteRef &
@@ -31,10 +54,41 @@ export type RouteSpec = RouteRef &
 
 /** The only `/api/v1` routes reachable without a session. Everything else is in the registry. */
 export const PUBLIC_ROUTES: readonly RouteRef[] = [
-  { method: 'POST', path: '/api/v1/auth/login' },
-  { method: 'POST', path: '/api/v1/auth/refresh' },
-  { method: 'POST', path: '/api/v1/auth/activate' },
-  { method: 'POST', path: '/api/v1/auth/mfa/verify-login' },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/login',
+    docs: {
+      summary: 'Log in with email and password',
+      description:
+        'Sets the cv_at, cv_rt and cv_csrf cookies on success. Returns mfaRequired or mfaEnrollmentRequired when a second step is needed.',
+      body: loginRequestSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/refresh',
+    docs: {
+      summary: 'Rotate the session using the cv_rt refresh cookie',
+      description: 'No body. Reads cv_rt and sets fresh cookies.',
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/activate',
+    docs: {
+      summary: 'Activate an account with an activation token and a new password',
+      body: activateSchema,
+      status: 204,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/mfa/verify-login',
+    docs: {
+      summary: 'Complete login with a TOTP or recovery code',
+      body: mfaVerifyLoginSchema,
+    },
+  },
 ];
 
 /**
@@ -44,45 +98,174 @@ export const PUBLIC_ROUTES: readonly RouteRef[] = [
  */
 export const routeRegistry: readonly RouteSpec[] = [
   // Auth: the caller's own session.
-  { method: 'POST', path: '/api/v1/auth/logout', permission: null, selfAuthenticated: true },
-  { method: 'GET', path: '/api/v1/auth/me', permission: null, scopes: ['MFA_ENROLL'] },
-  { method: 'POST', path: '/api/v1/auth/sessions/revoke-all', permission: null },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/logout',
+    permission: null,
+    selfAuthenticated: true,
+    docs: {
+      summary: 'Log out and clear the session cookies',
+      description: 'Works with an expired access token (falls back to cv_rt).',
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/auth/me',
+    permission: null,
+    scopes: ['MFA_ENROLL'],
+    docs: { summary: 'The signed-in user, roles and permissions' },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/sessions/revoke-all',
+    permission: null,
+    docs: { summary: "Revoke all of the caller's other sessions" },
+  },
   {
     method: 'POST',
     path: '/api/v1/auth/mfa/enroll/start',
     permission: null,
     scopes: ['MFA_ENROLL'],
+    docs: { summary: 'Start TOTP enrollment (returns the secret and otpauth URI)' },
   },
   {
     method: 'POST',
     path: '/api/v1/auth/mfa/enroll/confirm',
     permission: null,
     scopes: ['MFA_ENROLL'],
+    docs: {
+      summary: 'Confirm TOTP enrollment and receive the recovery codes',
+      body: totpSchema,
+    },
   },
-  { method: 'POST', path: '/api/v1/auth/mfa/disable', permission: 'session:revoke_any' },
+  {
+    method: 'POST',
+    path: '/api/v1/auth/mfa/disable',
+    permission: 'session:revoke_any',
+    docs: { summary: "Reset another user's MFA", body: mfaDisableSchema, status: 204 },
+  },
 
   // Users and roles.
-  { method: 'GET', path: '/api/v1/users', permission: 'user:read' },
-  { method: 'POST', path: '/api/v1/users', permission: 'user:create' },
-  { method: 'PATCH', path: '/api/v1/users/:id', permission: 'user:update' },
-  { method: 'POST', path: '/api/v1/users/:id/disable', permission: 'user:disable' },
-  { method: 'POST', path: '/api/v1/users/:id/enable', permission: 'user:disable' },
-  { method: 'PUT', path: '/api/v1/users/:id/roles', permission: 'role:assign' },
-  { method: 'POST', path: '/api/v1/users/:id/sessions/revoke', permission: 'session:revoke_any' },
-  { method: 'GET', path: '/api/v1/roles', permission: 'role:read' },
+  {
+    method: 'GET',
+    path: '/api/v1/users',
+    permission: 'user:read',
+    docs: { summary: 'List users', query: listUsersQuerySchema, response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/users',
+    permission: 'user:create',
+    docs: {
+      summary: 'Create a user and issue an activation token',
+      body: createUserSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/users/:id',
+    permission: 'user:update',
+    docs: {
+      summary: "Update a user's email or employee link (optimistic version check)",
+      params: idParam,
+      body: updateUserSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/users/:id/disable',
+    permission: 'user:disable',
+    docs: { summary: 'Disable a user', params: idParam, body: userStatusChangeSchema },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/users/:id/enable',
+    permission: 'user:disable',
+    docs: { summary: 'Re-enable a user', params: idParam, body: userStatusChangeSchema },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/users/:id/roles',
+    permission: 'role:assign',
+    docs: {
+      summary: "Replace a user's roles",
+      description:
+        'Rejected with 422 MIN_SUPER_ADMINS if it would leave fewer than two Super Admins.',
+      params: idParam,
+      body: assignRolesSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/users/:id/sessions/revoke',
+    permission: 'session:revoke_any',
+    docs: { summary: 'Revoke all sessions of a user', params: idParam },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/roles',
+    permission: 'role:read',
+    docs: { summary: 'List roles', response: listEnvelope },
+  },
 
   // Company profile and system settings.
-  { method: 'GET', path: '/api/v1/company', permission: 'company:read' },
-  { method: 'PUT', path: '/api/v1/company', permission: 'company:update' },
-  { method: 'GET', path: '/api/v1/settings', permission: 'settings:read' },
-  { method: 'PUT', path: '/api/v1/settings/:key', permission: 'settings:update' },
+  {
+    method: 'GET',
+    path: '/api/v1/company',
+    permission: 'company:read',
+    docs: { summary: 'Get the company profile' },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/company',
+    permission: 'company:update',
+    docs: {
+      summary: 'Update the company profile',
+      description: 'Rejected with 409 VERSION_CONFLICT when the version is stale.',
+      body: updateCompanySchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/settings',
+    permission: 'settings:read',
+    docs: { summary: 'List system settings' },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/settings/:key',
+    permission: 'settings:update',
+    docs: {
+      summary: 'Update one system setting',
+      description:
+        "The value is validated against the key's own schema; 409 VERSION_CONFLICT when stale.",
+      params: settingKeyParam,
+      body: updateSettingSchema,
+    },
+  },
 
   // Background jobs. `permission: null` on purpose: the creator may read their own job even
   // without `job:read`, so the controller enforces "job:read OR creator" (403 FORBIDDEN otherwise).
-  { method: 'GET', path: '/api/v1/jobs/:id', permission: null },
+  {
+    method: 'GET',
+    path: '/api/v1/jobs/:id',
+    permission: null,
+    docs: {
+      summary: "Get a background job (job:read or the job's creator)",
+      permissionNote: 'job:read or creator',
+      params: idParam,
+    },
+  },
 
   // Audit.
-  { method: 'GET', path: '/api/v1/audit-logs', permission: 'audit:read' },
+  {
+    method: 'GET',
+    path: '/api/v1/audit-logs',
+    permission: 'audit:read',
+    docs: { summary: 'Search the audit log', query: auditListQuerySchema, response: listEnvelope },
+  },
 ];
 
-export const routeKey = (r: RouteRef): string => `${r.method} ${r.path}`;
+export const routeKey = (r: Pick<RouteRef, 'method' | 'path'>): string => `${r.method} ${r.path}`;

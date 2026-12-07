@@ -27,3 +27,9 @@ export const mfaDisableSchema = z.object({
   reason: z.string().trim().min(1).max(500),
 });
 export type MfaDisableInput = z.infer<typeof mfaDisableSchema>;
+
+/** `POST /auth/login`: deliberately loose (no email format check) so failures stay generic. */
+export const loginRequestSchema = z.object({
+  email: z.string().trim().min(1).max(320),
+  password: z.string().min(1).max(1024),
+});

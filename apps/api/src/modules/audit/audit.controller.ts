@@ -1,20 +1,8 @@
-import { AUDIT_ACTIONS } from '@careview/shared';
 import type { RequestHandler } from 'express';
-import { z } from 'zod';
+import { auditListQuerySchema } from '@careview/validation';
 import { AppError } from '../../utils/app-error.ts';
 import type { AuditRow } from './audit.repository.ts';
 import type { AuditService } from './audit.service.ts';
-
-const listQuery = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  pageSize: z.coerce.number().int().min(1).max(100).default(25),
-  action: z.enum(AUDIT_ACTIONS).optional(),
-  resourceType: z.string().min(1).optional(),
-  resourceId: z.string().min(1).optional(),
-  actorUserId: z.uuid().optional(),
-  from: z.iso.datetime({ offset: true }).optional(),
-  to: z.iso.datetime({ offset: true }).optional(),
-});
 
 function toDto(r: AuditRow) {
   return {
@@ -36,7 +24,7 @@ function toDto(r: AuditRow) {
 
 export function listAuditLogs(service: AuditService): RequestHandler {
   return async (req, res) => {
-    const parsed = listQuery.safeParse(req.query);
+    const parsed = auditListQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       throw new AppError(400, 'VALIDATION_FAILED', 'Invalid query parameters', parsed.error.issues);
     }

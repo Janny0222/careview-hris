@@ -44,12 +44,15 @@ const key = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
 describe('route registry', () => {
   it('every mounted /api/v1 route is registered or public, and every entry is mounted', () => {
     const mounted = mountedRoutes(createApp());
-    const api = mounted.filter((k) => k.split(' ')[1]!.startsWith('/api/'));
+    const api = mounted.filter((k) => k.split(' ')[1]!.startsWith('/api/v1/'));
     const known = new Set([...routeRegistry.map(key), ...PUBLIC_ROUTES.map(key)]);
     expect(api.filter((k) => !known.has(k))).toEqual([]);
     expect([...known].filter((k) => !api.includes(k))).toEqual([]);
-    // Outside /api/v1 only the health probes exist.
-    expect(mounted.filter((k) => !k.split(' ')[1]!.startsWith('/api/')).sort()).toEqual([
+    // Outside /api/v1 only the health probes and the dev-only API docs exist.
+    expect(mounted.filter((k) => !k.split(' ')[1]!.startsWith('/api/v1/')).sort()).toEqual([
+      'GET /api/docs',
+      'GET /api/docs/init.js',
+      'GET /api/docs/openapi.json',
       'GET /healthz',
       'GET /readyz',
     ]);
