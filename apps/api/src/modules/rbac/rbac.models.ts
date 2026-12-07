@@ -20,7 +20,7 @@ export class Role extends Model<InferAttributes<Role>, InferCreationAttributes<R
 
 Role.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+    id: { type: DataTypes.UUID, primaryKey: true },
     code: { type: DataTypes.TEXT, allowNull: false, unique: true },
     name: { type: DataTypes.TEXT, allowNull: false },
     isSystem: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
@@ -48,7 +48,7 @@ export class Permission extends Model<
 
 Permission.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+    id: { type: DataTypes.UUID, primaryKey: true },
     key: { type: DataTypes.TEXT, allowNull: false, unique: true },
     description: { type: DataTypes.TEXT, allowNull: false },
     isSensitive: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },

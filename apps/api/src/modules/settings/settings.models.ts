@@ -27,7 +27,7 @@ export class Company extends Model<InferAttributes<Company>, InferCreationAttrib
 
 Company.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+    id: { type: DataTypes.UUID, primaryKey: true },
     legalName: { type: DataTypes.TEXT, allowNull: false },
     tradeName: { type: DataTypes.TEXT, allowNull: true },
     address: { type: DataTypes.TEXT, allowNull: true },

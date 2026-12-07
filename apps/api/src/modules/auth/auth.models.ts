@@ -28,7 +28,7 @@ export class Session extends Model<InferAttributes<Session>, InferCreationAttrib
 
 Session.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+    id: { type: DataTypes.UUID, primaryKey: true },
     userId: { type: DataTypes.UUID, allowNull: false },
     refreshTokenHash: { type: DataTypes.TEXT, allowNull: false, unique: true },
     previousTokenHash: { type: DataTypes.TEXT, allowNull: true },
@@ -61,7 +61,7 @@ export class RecoveryCode extends Model<
 
 RecoveryCode.init(
   {
-    id: { type: DataTypes.UUID, primaryKey: true, defaultValue: DataTypes.UUIDV4 },
+    id: { type: DataTypes.UUID, primaryKey: true },
     userId: { type: DataTypes.UUID, allowNull: false },
     codeHash: { type: DataTypes.TEXT, allowNull: false },
     usedAt: { type: DataTypes.DATE, allowNull: true },
