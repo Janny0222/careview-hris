@@ -77,6 +77,10 @@ export const routeRegistry: readonly RouteSpec[] = [
   { method: 'GET', path: '/api/v1/settings', permission: 'settings:read' },
   { method: 'PUT', path: '/api/v1/settings/:key', permission: 'settings:update' },
 
+  // Background jobs. `permission: null` on purpose: the creator may read their own job even
+  // without `job:read`, so the controller enforces "job:read OR creator" (403 FORBIDDEN otherwise).
+  { method: 'GET', path: '/api/v1/jobs/:id', permission: null },
+
   // Audit.
   { method: 'GET', path: '/api/v1/audit-logs', permission: 'audit:read' },
 ];

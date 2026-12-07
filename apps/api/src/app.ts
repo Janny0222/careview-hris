@@ -22,6 +22,7 @@ import { createMfaService, mfaRoutes, type MfaService } from './modules/auth/ind
 import { createAuthenticate } from './middleware/authenticate.ts';
 import { auditRoutes } from './modules/audit/index.ts';
 import { companyRoutes, settingsRoutes, settingsService } from './modules/settings/index.ts';
+import { jobsRoutes } from './modules/jobs/jobs.routes.ts';
 import { rbacService } from './modules/rbac/index.ts';
 import {
   activationRoutes,
@@ -81,6 +82,7 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/roles', (r) => rolesRoutes(r, usersService, rbacService));
   routes.mount('/api/v1/company', (r) => companyRoutes(r, settingsService));
   routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
+  routes.mount('/api/v1/jobs', (r) => jobsRoutes(r));
   routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
   routes.assertComplete();
   if (deps.extraRoutes) {
