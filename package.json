@@ -13,7 +13,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "db:up": "docker compose -f infrastructure/compose/docker-compose.dev.yml up -d",
-    "db:migrate": "pnpm --filter @careview/api db:migrate"
+    "db:migrate": "pnpm --filter @careview/api db:migrate",
+    "audit:verify": "pnpm --filter @careview/api audit:verify"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

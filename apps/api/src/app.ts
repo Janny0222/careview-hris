@@ -9,6 +9,7 @@ import { env } from './config/env.ts';
 import { sequelize as defaultSequelize } from './db/sequelize.ts';
 import { errorHandler } from './middleware/error-handler.ts';
 import { notFound } from './middleware/not-found.ts';
+import { auditContext } from './middleware/audit-context.ts';
 import { requestId } from './middleware/request-id.ts';
 import { healthRoutes } from './modules/health/health.routes.ts';
 import { logger as defaultLogger } from './utils/logger.ts';
@@ -30,6 +31,7 @@ export function createApp(deps: AppDeps = {}): express.Express {
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   app.use(requestId);
+  app.use(auditContext);
   app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
   app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
   if (deps.extraRoutes) {

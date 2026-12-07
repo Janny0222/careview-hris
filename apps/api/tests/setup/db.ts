@@ -17,6 +17,10 @@ export async function resetDb(): Promise<void> {
   const tables = (rows as { t: string; raw: string }[])
     .filter((r) => !KEEP_TABLES.includes(r.raw))
     .map((r) => `public.${r.t}`);
-  if (tables.length === 0) return;
-  await testSequelize.query(`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE`);
+  if (tables.length > 0) {
+    await testSequelize.query(`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE`);
+  }
+  // The owner keeps TRUNCATE (only the app role is revoked); the append-only trigger is
+  // row-level for UPDATE/DELETE, so it does not block this.
+  await testSequelize.query('TRUNCATE audit.audit_logs RESTART IDENTITY');
 }
