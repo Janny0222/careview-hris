@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="en-PH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Careview HRIS: UI prototype (Phase 1)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet">
+<style>
+/* ============ Tokens ============ */
+:root{
+  --primary:#4F46E5; --primary-strong:#4338CA; --primary-text:#4338CA; --primary-soft:#EEF2FF;
+  --frame:#0F172A; --frame-2:#1A2440; --frame-text:#CBD5E1; --frame-muted:#8391AB;
+  --accent:#14B8A6; --accent-text:#0F766E; --accent-soft:#F0FDFA;
+  --bg:#F8FAFC; --surface:#FFFFFF; --surface-2:#F1F5F9; --border:#E2E8F0; --border-strong:#CBD5E1;
+  --text:#0F172A; --text-muted:#475569; --text-faint:#64748B;
+  --success:#10B981; --success-text:#047857; --success-soft:#ECFDF5;
+  --warning:#F59E0B; --warning-text:#B45309; --warning-soft:#FFFBEB;
+  --danger:#EF4444; --danger-text:#B91C1C; --danger-soft:#FEF2F2;
+  --e1:0 1px 2px rgb(15 23 42 / .06),0 2px 8px rgb(15 23 42 / .04);
+  --e2:0 12px 32px rgb(15 23 42 / .14);
+  --r-xs:4px; --r-sm:6px; --r-md:10px; --r-lg:16px; --r-xl:24px;
+  --f-head:"Plus Jakarta Sans",system-ui,sans-serif;
+  --f-ui:"Inter",system-ui,sans-serif;
+  --f-mono:"Geist Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  color-scheme:light;
+}
+[data-theme="dark"]{
+  --primary:#6366F1; --primary-strong:#4F46E5; --primary-text:#A5B4FC; --primary-soft:#1E1B4B;
+  --frame:#0A1020; --frame-2:#141D33;
+  --accent:#2DD4BF; --accent-text:#5EEAD4; --accent-soft:#042F2E;
+  --bg:#0F172A; --surface:#151E33; --surface-2:#1C2740; --border:#26334F; --border-strong:#34446A;
+  --text:#E2E8F0; --text-muted:#94A3B8; --text-faint:#7C8BA5;
+  --success-text:#6EE7B7; --success-soft:#052E25;
+  --warning-text:#FCD34D; --warning-soft:#3A2A07;
+  --danger-text:#FCA5A5; --danger-soft:#3B1111;
+  --e1:0 0 0 1px var(--border); --e2:0 16px 40px rgb(0 0 0 / .45);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font:400 14px/20px var(--f-ui);color:var(--text);background:var(--bg);-webkit-font-smoothing:antialiased;font-feature-settings:"cv11","ss01"}
+h1,h2,h3{font-family:var(--f-head);margin:0;letter-spacing:-.015em}
+h1{font-size:28px;line-height:34px;font-weight:700}
+h2{font-size:20px;line-height:26px;font-weight:600}
+h3{font-size:15px;line-height:22px;font-weight:600;letter-spacing:-.005em}
+p{margin:0}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono,.money{font-family:var(--f-mono);font-variant-numeric:tabular-nums slashed-zero;letter-spacing:-.01em}
+.money{white-space:nowrap}
+.neg{color:var(--danger-text)}
+.muted{color:var(--text-muted)} .faint{color:var(--text-faint)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:focus-visible{outline:2px solid var(--primary);outline-offset:2px;border-radius:4px}
+[data-theme="dark"] :focus-visible{outline-color:#A5B4FC}
+svg.i{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.skip{position:absolute;left:-999px;top:8px;z-index:100;background:var(--surface);padding:8px 12px;border-radius:var(--r-sm)}
+.skip:focus{left:8px}
+
+/* ============ Prototype bar (not product UI) ============ */
+.proto{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:8px 16px;background:repeating-linear-gradient(135deg,#1E1B4B 0 10px,#211E52 10px 20px);color:#E0E7FF;font-size:13px}
+.proto strong{font-family:var(--f-head);font-weight:600}
+.seg{display:inline-flex;background:rgb(255 255 255 / .08);border-radius:8px;padding:3px;gap:2px}
+.seg button{border:0;background:transparent;color:#C7D2FE;padding:5px 12px;border-radius:6px;font-weight:500;font-size:13px}
+.seg button[aria-pressed="true"]{background:#fff;color:#1E1B4B}
+.proto .note{margin-left:auto;display:flex;align-items:center;gap:6px;color:#FDE68A}
+
+/* ============ Shell ============ */
+.shell{display:grid;grid-template-columns:248px 1fr;min-height:calc(100vh - 44px);transition:grid-template-columns .2s var(--ease)}
+.shell.collapsed{grid-template-columns:72px 1fr}
+.shell.portal{grid-template-columns:1fr}
+.shell.portal .side,.shell.portal .top{display:none}
+.side{background:var(--frame);color:var(--frame-text);display:flex;flex-direction:column;padding:16px 12px;position:sticky;top:0;height:calc(100vh - 44px);overflow:hidden}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 6px 18px}
+.mark{width:32px;height:32px;border-radius:9px;flex:none;background:conic-gradient(from 210deg,#4F46E5,#14B8A6,#4F46E5);display:grid;place-items:center;color:#fff;font:700 13px var(--f-head)}
+.brand b{font:700 16px var(--f-head);color:#fff;letter-spacing:-.02em}
+.brand small{display:block;font-size:11px;color:var(--frame-muted);line-height:14px}
+.branch{display:flex;align-items:center;gap:8px;margin:0 2px 16px;padding:8px 10px;border-radius:var(--r-sm);background:var(--frame-2);border:1px solid rgb(255 255 255 / .06);font-size:13px;color:#E2E8F0;width:calc(100% - 4px);text-align:left}
+.branch span{flex:1;white-space:nowrap}
+.navgroup{font-size:12px;color:var(--frame-muted);padding:14px 10px 6px;white-space:nowrap}
+.nav a{display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:var(--r-sm);color:var(--frame-text);text-decoration:none;position:relative;white-space:nowrap;font-weight:500}
+.nav a:hover{background:rgb(255 255 255 / .05);color:#fff}
+.nav a[aria-current="page"]{background:rgb(99 102 241 / .16);color:#fff}
+.nav a[aria-current="page"]::before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:#818CF8}
+.nav .count{margin-left:auto;font:500 11px var(--f-mono);background:#F59E0B;color:#1F1300;border-radius:10px;padding:1px 7px}
+.side .spacer{flex:1}
+.collapse-btn{display:flex;align-items:center;gap:12px;border:0;background:transparent;color:var(--frame-muted);padding:8px 10px;border-radius:var(--r-sm);white-space:nowrap}
+.collapse-btn:hover{color:#fff}
+.shell.collapsed .label,.shell.collapsed .navgroup,.shell.collapsed .brand div,.shell.collapsed .branch span,.shell.collapsed .count{display:none}
+.shell.collapsed .collapse-btn svg{transform:rotate(180deg)}
+.shell.collapsed .branch{justify-content:center;padding:8px}
+.main{min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:20;height:56px;display:flex;align-items:center;gap:12px;padding:0 24px;border-bottom:1px solid transparent;transition:background .2s,box-shadow .2s,border-color .2s}
+.top.scrolled{background:color-mix(in srgb,var(--surface) 72%,transparent);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border-color:color-mix(in srgb,var(--border) 70%,transparent);box-shadow:var(--e1)}
+.crumbs{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);min-width:0}
+.crumbs svg{width:14px;height:14px}
+.crumbs [aria-current]{color:var(--text);font-weight:500}
+.top .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+.search{display:flex;align-items:center;gap:8px;width:280px;height:36px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface);color:var(--text-faint);text-align:left}
+.search span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+kbd{font:500 11px var(--f-mono);padding:2px 6px;border-radius:4px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-muted)}
+.icon-btn{width:36px;height:36px;display:grid;place-items:center;border:0;background:transparent;border-radius:var(--r-sm);position:relative;color:var(--text-muted)}
+.icon-btn:hover{background:var(--surface-2);color:var(--text)}
+.dot{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--danger);color:#fff;font:600 10px/16px var(--f-ui);padding:0 4px;border:2px solid var(--bg)}
+.avatar{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font:600 12px var(--f-ui);background:var(--primary-soft);color:var(--primary-text);flex:none}
+.content{padding:8px 24px 48px;max-width:1600px;width:100%}
+.page-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin:8px 0 20px}
+.page-head .sub{color:var(--text-muted);margin-top:4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.page-head .actions{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+
+/* ============ Primitives ============ */
+.btn{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:var(--r-sm);border:1px solid var(--border-strong);background:var(--surface);font-weight:500;white-space:nowrap}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-strong)}
+.btn.danger{color:var(--danger-text)}
+.btn.ghost{border-color:transparent;background:transparent}
+.btn.sm{height:30px;padding:0 10px;font-size:13px}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.btn svg.i{width:16px;height:16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md)}
+.card-h{display:flex;align-items:center;gap:10px;padding:14px 16px 10px}
+.card-h .meta{margin-left:auto;font-size:12px;color:var(--text-faint)}
+.card-b{padding:0 16px 16px}
+.badge{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:var(--r-xs);font:500 12px/1 var(--f-ui);white-space:nowrap;border:1px solid transparent}
+.badge svg.i{width:13px;height:13px;stroke-width:2}
+.t-neutral{background:var(--surface-2);color:var(--text-muted)}
+.t-info{background:var(--primary-soft);color:var(--primary-text)}
+.t-progress{background:var(--accent-soft);color:var(--accent-text)}
+.t-success{background:var(--success-soft);color:var(--success-text)}
+.t-warning{background:var(--warning-soft);color:var(--warning-text)}
+.t-danger{background:var(--danger-soft);color:var(--danger-text)}
+.t-locked{background:transparent;color:var(--text-muted);border:1px dashed var(--border-strong)}
+.sample{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--warning-text);background:var(--warning-soft);padding:3px 8px;border-radius:var(--r-xs)}
+.sample svg.i{width:13px;height:13px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px}
+.tabs button{border:0;background:transparent;padding:8px 12px;font-weight:500;color:var(--text-muted);border-bottom:2px solid transparent;margin-bottom:-1px;display:flex;gap:6px;align-items:center}
+.tabs button[aria-selected="true"]{color:var(--text);border-color:var(--primary)}
+.view{display:none}
+.view.active{display:block}
+
+/* ============ Tables ============ */
+.tbl-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface)}
+table{border-collapse:collapse;width:100%}
+th,td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--border);white-space:nowrap;font-size:13px}
+thead th{position:sticky;top:0;background:var(--surface-2);font-weight:500;color:var(--text-muted);font-size:12px;z-index:1}
+td.num,th.num{text-align:right}
+td.num{font-family:var(--f-mono);font-variant-numeric:tabular-nums slashed-zero}
+tfoot td{background:var(--surface-2);font-weight:600;border-bottom:0}
+tbody tr:hover>td{background:color-mix(in srgb,var(--primary-soft) 45%,transparent)}
+.emp{display:flex;align-items:center;gap:10px}
+.emp .avatar{width:28px;height:28px;font-size:11px}
+.emp small{display:block;font:400 12px var(--f-mono);color:var(--text-faint)}
+.expander{border:0;background:transparent;width:26px;height:26px;border-radius:var(--r-xs);display:grid;place-items:center;color:var(--text-muted)}
+.expander:hover{background:var(--surface-2)}
+.expander svg{transition:transform .2s var(--ease)}
+tr[aria-expanded="true"] .expander svg{transform:rotate(90deg)}
+tr.open>td{background:color-mix(in srgb,var(--primary-soft) 55%,transparent)}
+tr.detail>td{padding:0;background:var(--surface)}
+tr.detail:hover>td{background:var(--surface)}
+
+/* ============ Signature: computation trail ============ */
+.trail{padding:16px 20px 20px 52px;position:relative}
+.trail-head{display:flex;gap:12px;align-items:center;margin:0 0 10px -32px;flex-wrap:wrap}
+.trail-head .note{font-size:12px;color:var(--text-muted);display:flex;align-items:center;gap:6px}
+.rail{position:relative;display:grid;grid-template-columns:minmax(150px,1.1fr) minmax(220px,1.6fr) 110px 80px minmax(200px,1.6fr) 110px;column-gap:16px}
+.rail::before{content:"";position:absolute;left:-23px;top:8px;bottom:14px;width:2px;background:linear-gradient(var(--accent),color-mix(in srgb,var(--accent) 40%,var(--primary)));transform-origin:top;border-radius:2px}
+.trail.drawing .rail::before{animation:draw .42s var(--ease) both}
+@keyframes draw{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+.rail .hd{font-size:12px;color:var(--text-faint);padding:4px 0 6px;border-bottom:1px solid var(--border)}
+.rail .c{padding:7px 0;border-bottom:1px dashed var(--border);font-size:13px;position:relative;min-width:0}
+.rail .c.r,.rail .hd.r{text-align:right}
+.rail .lbl::before{content:"";position:absolute;left:-28px;top:12px;width:12px;height:12px;border-radius:50%;background:var(--surface);border:2px solid var(--accent)}
+.rail .sec{grid-column:1/-1;font:600 13px var(--f-head);padding:12px 0 4px;color:var(--text)}
+.rail .sum{font-weight:600;border-bottom:1px solid var(--border-strong);background:transparent}
+.rail .sum.lbl::before{border-radius:2px;transform:rotate(45deg);background:var(--primary);border-color:var(--primary);width:11px;height:11px}
+.rail .net{font:600 15px var(--f-head);border-bottom:0;padding-top:12px}
+.rail .net.money{font:600 17px var(--f-mono)}
+.rail .net.lbl::before{background:var(--accent);border-color:var(--accent);top:16px}
+.src{display:inline-flex;align-items:center;gap:6px;color:var(--primary-text);text-decoration:none;font-size:12.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.src:hover{text-decoration:underline}
+.src svg.i{width:13px;height:13px}
+.formula{font:400 12.5px var(--f-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
+
+/* ============ Stepper ============ */
+.stepper{display:flex;gap:0;list-style:none;margin:0;padding:0;overflow-x:auto;counter-reset:s}
+.stepper li{flex:1 0 auto;display:flex;align-items:center;gap:8px;padding:12px 14px;position:relative;font-weight:500;color:var(--text-muted);white-space:nowrap}
+.stepper li+li::before{content:"";position:absolute;left:-6px;width:12px;height:2px;background:var(--border-strong);top:50%}
+.stepper .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:600 12px var(--f-mono);border:1.5px solid var(--border-strong);color:var(--text-muted);flex:none;background:var(--surface)}
+.stepper .done .n{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text)}
+.stepper .done{color:var(--text)}
+.stepper .cur{color:var(--text)}
+.stepper .cur .n{background:var(--primary);border-color:var(--primary);color:#fff}
+.stepper .cur::after{content:"";position:absolute;left:14px;right:14px;bottom:0;height:2px;background:var(--primary);border-radius:2px}
+.stepper .locked{opacity:.6}
+.stepper button{all:unset;display:flex;align-items:center;gap:8px;cursor:pointer}
+.stepper button:focus-visible{outline:2px solid var(--primary);outline-offset:4px;border-radius:6px}
+
+/* ============ Stats / bento ============ */
+.bento{display:grid;grid-template-columns:repeat(12,1fr);gap:16px}
+.span-3{grid-column:span 3}.span-4{grid-column:span 4}.span-5{grid-column:span 5}.span-6{grid-column:span 6}.span-7{grid-column:span 7}.span-8{grid-column:span 8}.span-12{grid-column:span 12}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:18px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.tile .k{font-size:13px;color:var(--text-muted);display:flex;align-items:center;gap:8px}
+.tile .v{font:700 32px/36px var(--f-head);letter-spacing:-.02em}
+.tile .vm{font:500 26px/32px var(--f-mono);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.tile .delta{font-size:12.5px;color:var(--text-muted)}
+.decision{background:linear-gradient(160deg,var(--frame) 0%,#1E1B4B 100%);color:#E2E8F0;border:0;position:relative;overflow:hidden}
+.decision::after{content:"";position:absolute;right:-60px;top:-80px;width:280px;height:280px;border-radius:50%;background:radial-gradient(closest-side,rgb(20 184 166 / .28),transparent)}
+.decision .k{color:#A5B4FC}
+.decision h2{color:#fff;font-size:22px}
+.decision .run{display:flex;gap:28px;flex-wrap:wrap;margin-top:6px;position:relative;z-index:1}
+.decision .run div span{display:block;font-size:12px;color:#94A3B8}
+.decision .run div b{font:500 20px var(--f-mono);color:#fff;font-variant-numeric:tabular-nums}
+.decision .todo{display:flex;gap:10px;flex-wrap:wrap;margin-top:auto;position:relative;z-index:1}
+.decision .todo button{border:1px solid rgb(255 255 255 / .14);background:rgb(255 255 255 / .06);color:#E2E8F0;border-radius:var(--r-sm);padding:7px 12px;display:flex;gap:8px;align-items:center}
+.decision .btn.primary{background:#fff;color:#1E1B4B;border-color:#fff}
+.decision .btn.primary:hover{background:#E0E7FF}
+.hbar{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;gap:10px;font-size:13px;padding:5px 0}
+.hbar .track{height:10px;border-radius:0 4px 4px 0;background:transparent;position:relative}
+.hbar .fill{position:absolute;inset:0 auto 0 0;background:var(--primary);border-radius:0 4px 4px 0}
+.hbar .num{text-align:right;font-family:var(--f-mono)}
+.list{list-style:none;margin:0;padding:0}
+.list li{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--border);font-size:13px}
+.list li:first-child{border-top:0}
+.list li .r{margin-left:auto}
+.list li .tx{flex:1;min-width:0}
+.chart{position:relative}
+.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.tip{position:absolute;pointer-events:none;background:var(--frame);color:#fff;font-size:12px;padding:6px 9px;border-radius:6px;box-shadow:var(--e2);white-space:nowrap;transform:translate(-50%,-110%);opacity:0;transition:opacity .12s}
+.tip b{font-family:var(--f-mono);font-weight:500}
+.tip.show{opacity:1}
+
+/* ============ Approval ============ */
+.mc{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:12px 16px;border-radius:var(--r-md);border:1px solid var(--border);background:var(--surface);margin-bottom:16px}
+.mc .who{display:flex;align-items:center;gap:10px}
+.mc .who small{display:block;color:var(--text-faint);font-size:12px}
+.mc .sep{width:28px;height:2px;background:var(--border-strong)}
+.mc .ok{margin-left:auto}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:0;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);margin-bottom:16px;overflow:hidden}
+.kpis>div{padding:16px 18px;border-left:1px solid var(--border)}
+.kpis>div:first-child{border-left:0}
+.kpis .k{font-size:13px;color:var(--text-muted)}
+.kpis .vm{font:500 24px/32px var(--f-mono);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.kpis .vm.big{font-size:28px;color:var(--primary-text)}
+.actionbar{position:sticky;bottom:16px;margin-top:20px;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-lg);background:color-mix(in srgb,var(--surface) 72%,transparent);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border:1px solid color-mix(in srgb,var(--border-strong) 60%,transparent);box-shadow:var(--e2);z-index:5}
+.actionbar .msg{font-size:13px;color:var(--text-muted);display:flex;align-items:center;gap:8px}
+.actionbar .msg.block{color:var(--warning-text)}
+.actionbar .end{margin-left:auto;display:flex;gap:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
+
+/* ============ DTR wizard ============ */
+.counts{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:16px 0}
+.count{border:1px solid var(--border);border-radius:var(--r-md);padding:14px 16px;display:flex;gap:12px;align-items:center;background:var(--surface)}
+.count .ic{width:36px;height:36px;border-radius:10px;display:grid;place-items:center}
+.count b{font:500 24px var(--f-mono);display:block}
+.count span{font-size:13px;color:var(--text-muted)}
+.issue{display:flex;gap:8px;align-items:flex-start;white-space:normal;min-width:280px}
+.issue svg.i{width:15px;height:15px;margin-top:2px}
+.drop{border:1.5px dashed var(--border-strong);border-radius:var(--r-lg);padding:40px;text-align:center;color:var(--text-muted);background:var(--surface)}
+.map-row{display:grid;grid-template-columns:1fr 24px 1fr 1.4fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border)}
+.select{height:34px;border:1px solid var(--border-strong);border-radius:var(--r-sm);padding:0 10px;background:var(--surface);color:var(--text);font:inherit;width:100%}
+
+/* ============ Portal (phone) ============ */
+.portal-stage{display:flex;gap:40px;justify-content:center;align-items:flex-start;padding:32px 24px 64px;flex-wrap:wrap;background:radial-gradient(1200px 500px at 30% 0%,color-mix(in srgb,var(--primary) 10%,transparent),transparent)}
+.stage-col h2{margin-bottom:4px}
+.stage-col .cap{font-size:13px;color:var(--text-muted);margin-bottom:14px;max-width:520px}
+.phone{width:380px;height:780px;border-radius:44px;padding:12px;background:#0A1020;box-shadow:0 30px 60px rgb(15 23 42 / .25),inset 0 0 0 2px #26334F;flex:none}
+.screen{width:100%;height:100%;border-radius:34px;overflow:hidden;background:var(--bg);position:relative;display:flex;flex-direction:column}
+.notch{position:absolute;top:8px;left:50%;transform:translateX(-50%);width:96px;height:26px;border-radius:14px;background:#0A1020;z-index:5}
+.p-top{display:flex;align-items:center;gap:10px;padding:44px 18px 10px}
+.p-top b{font:700 16px var(--f-head)}
+.p-scroll{flex:1;overflow-y:auto;scrollbar-width:none;padding:4px 16px 96px;font-size:15px;line-height:22px}
+.p-hero{border-radius:var(--r-xl);padding:18px;background:linear-gradient(150deg,#4338CA,#312E81 60%,#0F172A);color:#fff;position:relative;overflow:hidden}
+.p-hero::before{content:"";position:absolute;width:220px;height:220px;right:-70px;bottom:-110px;border-radius:50%;background:radial-gradient(closest-side,rgb(45 212 191 / .45),transparent)}
+.p-glass{position:relative;border-radius:16px;padding:14px;background:rgb(255 255 255 / .1);border:1px solid rgb(255 255 255 / .18);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);margin-top:12px}
+.p-hero .amt{font:500 34px/40px var(--f-mono);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.p-hero .lbl{font-size:13px;color:#C7D2FE}
+.p-hero .row{display:flex;align-items:center;gap:8px}
+.p-hero .eye{margin-left:auto;border:0;background:rgb(255 255 255 / .12);color:#fff;width:36px;height:36px;border-radius:10px;display:grid;place-items:center}
+.p-hero .go{margin-top:12px;width:100%;height:44px;border:0;border-radius:12px;background:#fff;color:#312E81;font-weight:600}
+.p-card{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:14px;margin-top:12px}
+.p-card h3{font-size:15px;margin-bottom:8px}
+.p-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.p-stat{background:var(--surface-2);border-radius:12px;padding:10px 12px}
+.p-stat span{font-size:12.5px;color:var(--text-muted);display:block}
+.p-stat b{font:500 20px var(--f-mono)}
+.p-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--border);font-size:14px;min-height:44px}
+.p-row:first-of-type{border-top:0}
+.p-row .r{margin-left:auto;text-align:right}
+.bnav{position:absolute;left:10px;right:10px;bottom:10px;height:64px;border-radius:22px;display:flex;background:color-mix(in srgb,var(--surface) 70%,transparent);backdrop-filter:blur(16px) saturate(150%);-webkit-backdrop-filter:blur(16px) saturate(150%);border:1px solid color-mix(in srgb,var(--border-strong) 55%,transparent);box-shadow:0 8px 24px rgb(15 23 42 / .14)}
+.bnav button{flex:1;border:0;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:500;color:var(--text-faint);min-width:44px}
+.bnav button[aria-current="page"]{color:var(--primary-text)}
+.bnav button[aria-current="page"] svg{stroke-width:2.2}
+.pv{display:none}.pv.active{display:block}
+
+/* ============ Payslip A4 ============ */
+.a4{width:595px;min-height:842px;background:#fff;color:#0F172A;box-shadow:0 20px 50px rgb(15 23 42 / .18);padding:36px;font-size:11px;line-height:15px;flex:none}
+.a4 .hd{display:flex;justify-content:space-between;gap:20px;padding-bottom:14px;border-bottom:1.5px solid #0F172A}
+.a4 .co{display:flex;gap:10px}
+.a4 .co b{font:700 14px var(--f-head);display:block}
+.a4 .ttl{text-align:right}
+.a4 .ttl b{font:700 18px var(--f-head);display:block;letter-spacing:-.02em}
+.a4 .who{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:6px 18px;padding:12px 0;border-bottom:1px solid #CBD5E1}
+.a4 .who span{display:block;color:#64748B;font-size:9.5px}
+.a4 .cols{display:grid;grid-template-columns:1fr 1fr;gap:24px;padding:12px 0}
+.a4 table th,.a4 table td{font-size:10.5px;padding:5px 0;border-bottom:1px solid #E2E8F0;background:transparent!important;color:#0F172A}
+.a4 table th{font-weight:600;color:#475569;position:static}
+.a4 table tr.tot td{font-weight:600;border-top:1px solid #0F172A;border-bottom:0}
+.a4 .netband{display:flex;justify-content:space-between;align-items:center;background:#F1F5F9;padding:12px 14px;margin:6px 0 14px}
+.a4 .netband b{font:600 20px var(--f-mono);font-variant-numeric:tabular-nums}
+.a4 .foot{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;font-size:10px;color:#334155;padding:10px 0;border-top:1px solid #CBD5E1}
+.a4 .foot span{display:block;color:#64748B;font-size:9.5px}
+.a4 .fine{font-size:9px;color:#64748B;margin-top:16px;line-height:13px}
+.a4 .stamp{display:inline-block;margin-top:14px;font-size:9.5px;color:#92400E;background:#FFFBEB;border:1px solid #FDE68A;padding:4px 8px}
+.a4-wrap{transform-origin:top left}
+/* Careview form layout (mirrors the current company payslip form) */
+.a4.cvf{padding:28px 30px;font-size:9.5px;line-height:13px}
+.cvf .pshead{display:grid;grid-template-columns:auto 1fr auto;align-items:start;gap:10px;padding-bottom:6px}
+.cvf .pshead .logo{display:flex;align-items:center;gap:6px;font:700 15px var(--f-head);color:#4338CA}
+.cvf .pshead .co{text-align:center;display:block}
+.cvf .pshead .co b{font:800 14px var(--f-head);letter-spacing:.01em;display:block}
+.cvf .pshead .co small{font-size:8px;color:#334155;display:block}
+.cvf .pshead .ps{font:700 13px var(--f-head);padding-top:2px}
+.cvf table{width:100%;border-collapse:collapse}
+.cvf .meta td{border:1px solid #0F172A;padding:3px 5px;font-size:9.5px;color:#0F172A;background:#fff!important}
+.cvf .meta td.k{font-weight:700;width:19%}
+.cvf .body{display:grid;grid-template-columns:1fr 1fr;border:1px solid #0F172A;border-top:0}
+.cvf .body>div{padding:4px 6px}
+.cvf .body>div+div{border-left:1px solid #0F172A}
+.cvf .r{display:grid;grid-template-columns:minmax(0,1fr) 28px 30px 58px;gap:2px}.cvf .r span:first-child{white-space:nowrap}
+.cvf .rd{grid-template-columns:1fr 34px 70px}
+.cvf .r span:not(:first-child){text-align:right;font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.cvf .r.h{font-weight:700}
+.cvf .r.h span{font-family:var(--f-body)!important}
+.cvf .r.i span:first-child{padding-left:10px}
+.cvf .r.t{font-weight:700;border-top:1px solid #0F172A;margin-top:2px;padding-top:2px}
+.cvf .r.gap{margin-top:6px}
+.cvf .totals{display:grid;grid-template-columns:1fr 1fr;border:1px solid #0F172A;border-top:0;font-weight:700;background:#F1F5F9}
+.cvf .totals>div{display:flex;justify-content:space-between;padding:4px 6px}
+.cvf .totals>div+div{border-left:1px solid #0F172A}
+.cvf .totals b,.cvf .sum b{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+.cvf .sum{border:1px solid #0F172A;border-top:0;padding:4px 6px}
+.cvf .sum div{display:flex;justify-content:space-between}
+.cvf .sum .net{font:800 13px var(--f-head);border-top:1px solid #0F172A;margin-top:3px;padding-top:4px}
+.cvf .sum .net b{font-size:14px}
+.cvf .sig{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:10px;font-size:8.5px}
+.cvf .sig i{color:#334155;display:block;line-height:12px}
+.cvf .sig .line{border-top:1px solid #0F172A;margin-top:30px;padding-top:3px;text-align:center;font-weight:700;font-size:9px}
+.cvf .sig .cert{text-align:center;font-weight:700;font-size:9.5px}
+.cvf .sig .cby{margin-top:30px;text-align:right}
+.cvf .sig .cby b{display:block;font-size:9.5px}
+.cvf .code{margin-top:14px;font-size:8px;color:#475569}
+
+/* ============ Overlays ============ */
+.scrim{position:fixed;inset:0;background:rgb(15 23 42 / .45);z-index:50;display:none;opacity:0;transition:opacity .18s}
+.scrim.show{display:block;opacity:1}
+.dialog{position:fixed;left:50%;top:14vh;transform:translateX(-50%);width:min(520px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--e2);z-index:60;display:none;padding:20px}
+.dialog.show{display:block;animation:pop .22s var(--ease)}
+@keyframes pop{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+.dialog h2{margin-bottom:8px}
+.dialog .foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.dialog textarea{width:100%;min-height:96px;margin-top:6px;padding:10px;border:1px solid var(--border-strong);border-radius:var(--r-sm);font:inherit;background:var(--surface);color:var(--text);resize:vertical}
+.dialog label{font-weight:500;display:block;margin-top:12px}
+.help{font-size:12px;color:var(--text-faint);margin-top:4px}
+.cmdk{position:fixed;left:50%;top:12vh;transform:translateX(-50%);width:min(620px,calc(100vw - 32px));z-index:60;display:none;border-radius:var(--r-lg);overflow:hidden;background:color-mix(in srgb,var(--surface) 80%,transparent);backdrop-filter:blur(18px) saturate(150%);-webkit-backdrop-filter:blur(18px) saturate(150%);border:1px solid color-mix(in srgb,var(--border-strong) 60%,transparent);box-shadow:var(--e2)}
+.cmdk.show{display:block;animation:pop .2s var(--ease)}
+.cmdk input{width:100%;height:52px;border:0;border-bottom:1px solid var(--border);background:transparent;padding:0 18px;font:inherit;font-size:15px;color:var(--text);outline:none}
+.cmdk ul{list-style:none;margin:0;padding:8px;max-height:360px;overflow:auto}
+.cmdk .grp{font-size:12px;color:var(--text-faint);padding:8px 10px 4px}
+.cmdk li.it{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--r-sm);cursor:pointer}
+.cmdk li.it[aria-selected="true"]{background:var(--primary-soft);color:var(--primary-text)}
+.cmdk li.it .hint{margin-left:auto;font-size:12px;color:var(--text-faint)}
+.sheet{position:fixed;top:0;right:0;bottom:0;width:min(400px,100vw);background:var(--surface);border-left:1px solid var(--border);box-shadow:var(--e2);z-index:60;transform:translateX(100%);transition:transform .22s var(--ease);display:flex;flex-direction:column;visibility:hidden}
+.sheet.show{transform:none;visibility:visible}
+.sheet .hd{display:flex;align-items:center;padding:16px 18px;border-bottom:1px solid var(--border)}
+.sheet .hd .icon-btn{margin-left:auto}
+.notif{display:flex;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);font-size:13px}
+.notif time{display:block;color:var(--text-faint);font-size:12px;margin-top:2px}
+.toast{position:fixed;bottom:24px;left:50%;transform:translate(-50%,16px);background:var(--frame);color:#fff;padding:10px 16px;border-radius:10px;box-shadow:var(--e2);z-index:80;display:flex;gap:10px;align-items:center;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s var(--ease)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast svg{color:#5EEAD4}
+
+/* ============ Responsive ============ */
+@media (max-width:1279px){
+  .span-8,.span-7{grid-column:span 12}.span-4,.span-5{grid-column:span 6}.span-3{grid-column:span 6}
+  .search{width:200px}
+  .two{grid-template-columns:1fr}
+}
+@media (max-width:1023px){
+  .shell{grid-template-columns:72px 1fr}
+  .shell .label,.shell .navgroup,.shell .brand div,.shell .branch span,.shell .count{display:none}
+  .counts{grid-template-columns:1fr}
+  .kpis{grid-template-columns:1fr 1fr}.kpis>div:nth-child(3){border-left:0}
+  .kpis>div:nth-child(n+3){border-top:1px solid var(--border)}
+  .a4-wrap{transform:scale(.62);height:calc(842px * .62);width:calc(595px * .62)}
+}
+@media (max-width:767px){
+  .shell{grid-template-columns:1fr}.side{display:none}
+  .span-3,.span-4,.span-5,.span-6{grid-column:span 12}
+  .search{display:none}.content{padding:8px 14px 40px}.top{padding:0 14px}
+  .proto .note{margin-left:0}
+  .phone{width:100%;max-width:380px;height:740px}
+  .actionbar{flex-wrap:wrap}.actionbar .end{width:100%}.actionbar .end .btn{flex:1;justify-content:center}
+}
+
+/* ============ Motion preferences ============ */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+}
+@media (prefers-reduced-transparency:reduce){
+  .top.scrolled,.actionbar,.cmdk,.bnav,.p-glass{backdrop-filter:none;-webkit-backdrop-filter:none;background:var(--surface)}
+  .p-glass{background:rgb(255 255 255 / .14)}
+}
+@media (forced-colors:active){.badge{border:1px solid CanvasText}}
+.stagger>*{animation:rise .18s var(--ease) both}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<!-- Prototype controls: not part of the product UI -->
+<div class="proto" role="region" aria-label="Prototype controls">
+  <strong>Careview prototype</strong>
+  <span>View as</span>
+  <div class="seg" role="group" aria-label="Role">
+    <button data-role="hr" aria-pressed="true">HR / Super Admin</button>
+    <button data-role="payroll" aria-pressed="false">Payroll Officer</button>
+    <button data-role="bookkeeping" aria-pressed="false">Bookkeeping</button>
+    <button data-role="employee" aria-pressed="false">Employee</button>
+  </div>
+  <span class="note"><svg class="i" data-i="alert"></svg>Sample data. Statutory settings not validated. All names fictional.</span>
+</div>
+
+<div class="shell" id="shell">
+  <aside class="side" aria-label="Sidebar">
+    <div class="brand"><span class="mark" aria-hidden="true">cv</span><div><b>Careview</b><small>Bayanihan Care Services</small></div></div>
+    <button class="branch" title="Branch filter"><svg class="i" data-i="building"></svg><span>All branches</span><svg class="i label" data-i="chevdown"></svg></button>
+    <nav class="nav" id="nav" aria-label="Main"></nav>
+    <div class="spacer"></div>
+    <button class="collapse-btn" id="collapse" aria-label="Collapse sidebar"><svg class="i" data-i="chevsleft"></svg><span class="label">Collapse</span></button>
+  </aside>
+
+  <div class="main">
+    <header class="top" id="top">
+      <nav class="crumbs" aria-label="Breadcrumb" id="crumbs"></nav>
+      <div class="right">
+        <button class="search" id="openCmd" aria-label="Search or run a command"><svg class="i" data-i="search"></svg><span>Search employees, runs…</span><kbd>Ctrl K</kbd></button>
+        <button class="icon-btn" id="openNotif" aria-label="Notifications, 3 unread"><svg class="i" data-i="bell"></svg><span class="dot">3</span></button>
+        <button class="icon-btn" id="theme" aria-label="Switch to dark theme"><svg class="i" data-i="moon"></svg></button>
+        <button class="icon-btn" aria-label="Profile menu" style="width:auto;padding:0 4px"><span class="avatar" id="meAvatar">MT</span></button>
+      </div>
+    </header>
+
+    <main class="content" id="main" tabindex="-1">
+
+<!-- ================= HR DASHBOARD ================= -->
+<section class="view" id="v-hr" aria-labelledby="hr-h">
+  <div class="page-head">
+    <div><h1 id="hr-h">Good morning, Maricel</h1><p class="sub">Monday, December 7, 2026. Here is what needs you today.</p></div>
+    <div class="actions"><button class="btn"><svg class="i" data-i="userplus"></svg>Add employee</button></div>
+  </div>
+  <div class="bento" id="hrBento">
+    <article class="tile decision span-8" aria-labelledby="dec-h">
+      <span class="k"><svg class="i" data-i="hourglass"></svg>Needs your decision</span>
+      <h2 id="dec-h">Payroll PR-2026-11B is waiting for approval</h2>
+      <p style="color:#CBD5E1;position:relative;z-index:1">Nov 16–30, 2026, semi-monthly. Prepared by Jun Castillo yesterday at 4:12 PM.</p>
+      <div class="run">
+        <div><span>Employees</span><b>148</b></div>
+        <div><span>Net pay</span><b>₱2,572,232.25</b></div>
+        <div><span>Vs. last cutoff</span><b>+2.95%</b></div>
+        <div><span>Warnings</span><b>4</b></div>
+      </div>
+      <div class="todo">
+        <button class="btn primary" data-go="approval">Review payroll</button>
+        <button><svg class="i" data-i="plane"></svg>6 leave requests</button>
+        <button><svg class="i" data-i="file"></svg>2 documents to verify</button>
+      </div>
+    </article>
+    <article class="tile span-4" aria-labelledby="hc-h">
+      <span class="k" id="hc-h"><svg class="i" data-i="users"></svg>Headcount</span>
+      <div class="v">148 <span style="font:500 14px var(--f-ui);color:var(--text-muted)">active employees</span></div>
+      <div role="img" aria-label="Headcount by branch: Makati 76, Cebu 44, Davao 28">
+        <div class="hbar"><span>Makati</span><span class="track"><span class="fill" style="width:100%"></span></span><span class="num">76</span></div>
+        <div class="hbar"><span>Cebu</span><span class="track"><span class="fill" style="width:57.9%"></span></span><span class="num">44</span></div>
+        <div class="hbar"><span>Davao</span><span class="track"><span class="fill" style="width:36.8%"></span></span><span class="num">28</span></div>
+      </div>
+      <span class="delta">+3 this month (2 Makati, 1 Davao)</span>
+    </article>
+    <article class="tile span-3">
+      <span class="k"><svg class="i" data-i="checkcircle"></svg>Present today</span>
+      <div class="v">131<span style="font-size:18px;color:var(--text-faint)"> / 148</span></div>
+      <span class="delta">8 on leave, 9 not yet in as of 9:30 AM</span>
+    </article>
+    <article class="tile span-3">
+      <span class="k"><svg class="i" data-i="clock"></svg>Late today</span>
+      <div class="v">9</div>
+      <span class="delta"><span class="badge t-warning"><svg class="i" data-i="alert"></svg>Cebu 5</span> Makati 3, Davao 1</span>
+    </article>
+    <article class="tile span-6" aria-labelledby="trend-h">
+      <span class="k" id="trend-h"><svg class="i" data-i="trend"></svg>Net payroll, last 6 cutoffs</span>
+      <div class="chart" id="trendChart"></div>
+    </article>
+    <article class="tile span-6">
+      <span class="k"><svg class="i" data-i="calendar"></svg>People events this week</span>
+      <ul class="list">
+        <li><span class="avatar">BS</span><div>Bea Santiago<div class="faint" style="font-size:12px">Probation ends Dec 10</div></div><span class="r badge t-info">Evaluate</span></li>
+        <li><span class="avatar">JR</span><div>Joaquin Reyes<div class="faint" style="font-size:12px">Contract ends Dec 15</div></div><span class="r badge t-warning"><svg class="i" data-i="alert"></svg>Renew or end</span></li>
+        <li><span class="avatar">LF</span><div>Lea Fernandez<div class="faint" style="font-size:12px">Birthday Dec 9</div></div><span class="r faint">Cebu</span></li>
+      </ul>
+    </article>
+    <article class="tile span-6">
+      <span class="k"><svg class="i" data-i="shield"></svg>Remittance deadlines</span>
+      <ul class="list">
+        <li>SSS contributions, November<span class="r">Dec 15 <span class="badge t-neutral">8 days</span></span></li>
+        <li>PhilHealth premiums, November<span class="r">Dec 15 <span class="badge t-neutral">8 days</span></span></li>
+        <li>Pag-IBIG contributions, November<span class="r">Dec 15 <span class="badge t-neutral">8 days</span></span></li>
+      </ul>
+    </article>
+  </div>
+</section>
+
+<!-- ================= PAYROLL WORKSPACE ================= -->
+<section class="view" id="v-workspace" aria-labelledby="ws-h">
+  <div class="page-head">
+    <div>
+      <h1 id="ws-h">Payroll PR-2026-11B</h1>
+      <p class="sub">Nov 16–30, 2026, semi-monthly, pay date Nov 30 <span id="wsStatus"></span> <span class="sample"><svg class="i" data-i="alert"></svg>Sample data, statutory settings not validated</span></p>
+    </div>
+    <div class="actions"><button class="btn"><svg class="i" data-i="refresh"></svg>Recompute</button><button class="btn primary" id="submitRun"><svg class="i" data-i="send"></svg>Submit for approval</button></div>
+  </div>
+  <div class="card" style="margin-bottom:16px">
+    <ol class="stepper" id="wsStepper" aria-label="Payroll steps"></ol>
+  </div>
+  <div class="kpis">
+    <div><div class="k">Employees</div><div class="vm">148</div></div>
+    <div><div class="k">Gross pay</div><div class="vm">₱3,184,620.40</div></div>
+    <div><div class="k">Deductions</div><div class="vm">₱612,388.15</div></div>
+    <div><div class="k">Net pay</div><div class="vm big">₱2,572,232.25</div></div>
+  </div>
+  <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center">
+    <button class="btn sm"><svg class="i" data-i="search"></svg>Search name or emp no.</button>
+    <button class="btn sm">Branch: All<svg class="i" data-i="chevdown"></svg></button>
+    <button class="btn sm">Has warning<svg class="i" data-i="chevdown"></svg></button>
+    <span class="faint" style="margin-left:auto;font-size:12.5px">Showing 6 of 148, warnings first. Select a row to see how it was computed.</span>
+  </div>
+  <div class="tbl-wrap">
+    <table aria-label="Employee payroll register">
+      <thead><tr><th style="width:36px"><span class="sr-only">Expand</span></th><th>Employee</th><th>Branch</th><th class="num">Gross (₱)</th><th class="num">Deductions (₱)</th><th class="num">Net pay (₱)</th><th>Checks</th></tr></thead>
+      <tbody id="wsRows"></tbody>
+      <tfoot><tr><td></td><td colspan="2">Run totals, 148 employees</td><td class="num">3,184,620.40</td><td class="num">612,388.15</td><td class="num">2,572,232.25</td><td></td></tr></tfoot>
+    </table>
+  </div>
+</section>
+
+<!-- ================= DTR IMPORT ================= -->
+<section class="view" id="v-dtr" aria-labelledby="dtr-h">
+  <div class="page-head">
+    <div><h1 id="dtr-h">Import DTR</h1><p class="sub">Cebu branch, Nov 16–30, 2026 <span class="faint mono">import A-1182</span></p></div>
+  </div>
+  <div class="card" style="margin-bottom:16px"><ol class="stepper" id="dtrStepper" aria-label="Import steps"></ol></div>
+  <div id="dtrBody"></div>
+</section>
+
+<!-- ================= APPROVAL ================= -->
+<section class="view" id="v-approval" aria-labelledby="ap-h">
+  <div class="page-head">
+    <div><h1 id="ap-h">Approve payroll PR-2026-11B</h1><p class="sub">Nov 16–30, 2026, 148 employees <span id="apStatus"></span> <span class="sample"><svg class="i" data-i="alert"></svg>Sample data, statutory settings not validated</span></p></div>
+    <div class="actions"><button class="btn"><svg class="i" data-i="download"></svg>Payroll register (CSV)</button></div>
+  </div>
+  <div class="mc" id="mc"></div>
+  <div class="kpis">
+    <div><div class="k">Net pay</div><div class="vm big">₱2,572,232.25</div></div>
+    <div><div class="k">Gross pay</div><div class="vm">₱3,184,620.40</div></div>
+    <div><div class="k">Deductions</div><div class="vm">₱612,388.15</div></div>
+    <div><div class="k">Net vs. PR-2026-11A (₱2,498,410.90)</div><div class="vm">+₱73,821.35</div><span class="badge t-info"><svg class="i" data-i="trend"></svg>+2.95%, under 10% threshold</span></div>
+  </div>
+  <div class="two">
+    <div class="card">
+      <div class="card-h"><h3>Warnings to review</h3><span class="meta">4 items</span></div>
+      <div class="card-b"><ul class="list">
+        <li><span class="badge t-warning"><svg class="i" data-i="alert"></svg>Overtime</span><span class="tx">4 employees have more than 20 hours of OT this cutoff</span><span class="r"><button class="btn sm ghost">View 4</button></span></li>
+        <li><span class="badge t-warning"><svg class="i" data-i="alert"></svg>Prorated</span><span class="tx">New hire 0151 joined Nov 23; basic pay prorated to 6 days</span><span class="r"><button class="btn sm ghost">View</button></span></li>
+        <li><span class="badge t-warning"><svg class="i" data-i="alert"></svg>Loan capped</span><span class="tx">2 loan deductions reduced so net pay stays above the minimum</span><span class="r"><button class="btn sm ghost">View 2</button></span></li>
+        <li><span class="badge t-info"><svg class="i" data-i="info"></svg>Attendance</span><span class="tx">Cebu DTR import A-1182 excluded 6 invalid rows</span><span class="r"><button class="btn sm ghost">Open import</button></span></li>
+      </ul></div>
+    </div>
+    <div class="card">
+      <div class="card-h"><h3>Biggest changes vs. last cutoff</h3><span class="meta">Net pay</span></div>
+      <div class="card-b">
+        <table aria-label="Biggest changes"><thead><tr><th>Employee</th><th>Reason</th><th class="num">Change (₱)</th></tr></thead><tbody>
+          <tr><td>0151 Paolo Lim</td><td>New hire, first payroll</td><td class="num">+9,880.00</td></tr>
+          <tr><td>0023 Rafael Ocampo</td><td>Overtime 22.5 h</td><td class="num">+4,210.00</td></tr>
+          <tr><td>0012 Marco Dizon</td><td>Holiday work, Nov 30</td><td class="num">+2,145.00</td></tr>
+          <tr><td>0044 Joaquin Reyes</td><td>New salary loan</td><td class="num neg">−1,250.00</td></tr>
+        </tbody></table>
+      </div>
+    </div>
+  </div>
+  <div class="tbl-wrap">
+    <table aria-label="Employee register, read only">
+      <thead><tr><th>Employee</th><th>Branch</th><th class="num">Gross (₱)</th><th class="num">Deductions (₱)</th><th class="num">Net pay (₱)</th><th>Checks</th></tr></thead>
+      <tbody id="apRows"></tbody>
+      <tfoot><tr><td colspan="2">Run totals, 148 employees</td><td class="num">3,184,620.40</td><td class="num">612,388.15</td><td class="num">2,572,232.25</td><td></td></tr></tfoot>
+    </table>
+  </div>
+  <div class="actionbar" id="apBar"></div>
+</section>
+
+<!-- ================= BOOKKEEPING ================= -->
+<section class="view" id="v-book" aria-labelledby="bk-h">
+  <div class="page-head">
+    <div><h1 id="bk-h">Accounting</h1><p class="sub">Released payroll ready for posting <span class="sample"><svg class="i" data-i="alert"></svg>Sample data, statutory settings not validated</span></p></div>
+    <div class="actions"><button class="btn"><svg class="i" data-i="download"></svg>Export journal (CSV)</button><button class="btn primary" id="markPaid"><svg class="i" data-i="wallet"></svg>Mark as paid</button></div>
+  </div>
+  <div class="bento">
+    <article class="tile span-4"><span class="k"><svg class="i" data-i="send"></svg>PR-2026-11A, Nov 1–15</span><div class="vm">₱2,498,410.90</div><span class="delta">Net pay released Nov 14, 148 employees <span id="bkStatus"></span></span></article>
+    <article class="tile span-4"><span class="k"><svg class="i" data-i="hourglass"></svg>PR-2026-11B, Nov 16–30</span><div class="vm" style="color:var(--text-muted)">₱2,572,232.25</div><span class="delta">Waiting for HR approval. You can post it after release.</span></article>
+    <article class="tile span-4"><span class="k"><svg class="i" data-i="building"></svg>Employer share, PR-2026-11A</span><div class="vm">₱397,800.00</div><span class="delta">SSS 250,800.00, PhilHealth 117,600.00, Pag-IBIG 29,400.00</span></article>
+    <article class="tile span-6" aria-labelledby="br-h"><span class="k" id="br-h"><svg class="i" data-i="chart"></svg>Gross payroll cost by branch, PR-2026-11A</span><div class="chart" id="branchChart"></div></article>
+    <article class="tile span-6"><span class="k"><svg class="i" data-i="shield"></svg>November remittances accrued so far</span>
+      <ul class="list">
+        <li>SSS, employee + employer<span class="r money">₱486,000.00</span></li>
+        <li>PhilHealth, employee + employer<span class="r money">₱235,200.00</span></li>
+        <li>Pag-IBIG, employee + employer<span class="r money">₱58,800.00</span></li>
+        <li>Withholding tax on compensation<span class="r money">₱157,126.95</span></li>
+      </ul>
+      <span class="delta">From PR-2026-11A only. PR-2026-11B adds its share once released. Due Dec 15.</span>
+    </article>
+    <article class="span-12" style="grid-column:1/-1">
+      <div class="tbl-wrap">
+        <table aria-label="Journal entry for PR-2026-11A">
+          <caption style="text-align:left;padding:14px 12px;caption-side:top"><span style="display:flex;align-items:center;gap:10px"><h3>Journal entry, PR-2026-11A</h3><span class="badge t-success"><svg class="i" data-i="check"></svg>Balanced</span><span class="faint" style="font-size:12px;margin-left:auto">Entry date Nov 14, 2026</span></span></caption>
+          <thead><tr><th>Account</th><th>Code</th><th class="num">Debit (₱)</th><th class="num">Credit (₱)</th></tr></thead>
+          <tbody>
+            <tr><td>Salaries and wages expense</td><td class="mono">6100</td><td class="num">3,096,215.60</td><td class="num"></td></tr>
+            <tr><td>Employer contributions expense</td><td class="mono">6110</td><td class="num">397,800.00</td><td class="num"></td></tr>
+            <tr><td>Payroll payable (net pay)</td><td class="mono">2100</td><td class="num"></td><td class="num">2,498,410.90</td></tr>
+            <tr><td>SSS payable</td><td class="mono">2110</td><td class="num"></td><td class="num">486,000.00</td></tr>
+            <tr><td>PhilHealth payable</td><td class="mono">2120</td><td class="num"></td><td class="num">235,200.00</td></tr>
+            <tr><td>Pag-IBIG payable</td><td class="mono">2130</td><td class="num"></td><td class="num">58,800.00</td></tr>
+            <tr><td>Withholding tax payable</td><td class="mono">2140</td><td class="num"></td><td class="num">157,126.95</td></tr>
+            <tr><td>Employee loans payable</td><td class="mono">2150</td><td class="num"></td><td class="num">58,477.75</td></tr>
+          </tbody>
+          <tfoot><tr><td colspan="2">Totals</td><td class="num">3,494,015.60</td><td class="num">3,494,015.60</td></tr></tfoot>
+        </table>
+      </div>
+    </article>
+  </div>
+</section>
+
+<!-- ================= EMPLOYEE PORTAL ================= -->
+<section class="view" id="v-portal" aria-label="Employee portal">
+  <div class="portal-stage">
+    <div class="stage-col">
+      <h2>Employee portal, mobile</h2>
+      <p class="cap">Designed at 360–390px first. Tap the bottom navigation. Payslips opens the A4 preview on the right.</p>
+      <div class="phone"><div class="screen">
+        <span class="notch" aria-hidden="true"></span>
+        <div class="p-top"><span class="mark" aria-hidden="true" style="width:28px;height:28px;font-size:11px">cv</span><b>Careview</b><span class="avatar" style="margin-left:auto">AV</span></div>
+        <div class="p-scroll">
+          <div class="pv active" id="pv-home">
+            <p style="font:600 20px/28px var(--f-head);margin:2px 2px 12px">Good morning, Andrea</p>
+            <div class="p-hero">
+              <div class="row"><span class="lbl">Latest pay, released Nov 30</span><button class="eye" id="eye" aria-label="Hide amounts" aria-pressed="false"><svg class="i" data-i="eye"></svg></button></div>
+              <div class="p-glass">
+                <div class="amt" data-amt="₱14,752.52">₱14,752.52</div>
+                <div class="lbl">Net pay for Nov 16–30, 2026</div>
+              </div>
+              <button class="go" data-pv="payslips">View payslip</button>
+            </div>
+            <div class="p-card">
+              <h3>Today, Dec 7</h3>
+              <div class="p-grid"><div class="p-stat"><span>Time in</span><b>8:02 AM</b></div><div class="p-stat"><span>Time out</span><b style="color:var(--text-faint)">Not yet</b></div></div>
+            </div>
+            <div class="p-card">
+              <h3>Leave balance</h3>
+              <div class="p-grid"><div class="p-stat"><span>Vacation</span><b>7.5</b> <span style="display:inline">days</span></div><div class="p-stat"><span>Sick</span><b>5.0</b> <span style="display:inline">days</span></div></div>
+            </div>
+            <div class="p-card">
+              <h3>Last cutoff, Nov 16–30</h3>
+              <div class="p-row"><span class="badge t-success"><svg class="i" data-i="check"></svg>Present</span>10 days</div>
+              <div class="p-row"><span class="badge t-progress"><svg class="i" data-i="calendar"></svg>Holiday</span>Nov 30, Bonifacio Day</div>
+              <div class="p-row"><span class="badge t-warning"><svg class="i" data-i="alert"></svg>Late</span>Nov 18, 45 minutes</div>
+            </div>
+          </div>
+          <div class="pv" id="pv-attendance">
+            <p style="font:600 20px/28px var(--f-head);margin:2px 2px 12px">Attendance</p>
+            <div class="p-card" id="pAtt"></div>
+          </div>
+          <div class="pv" id="pv-payslips">
+            <p style="font:600 20px/28px var(--f-head);margin:2px 2px 12px">Payslips</p>
+            <div class="p-card">
+              <div class="p-row"><div>Nov 16–30, 2026<div class="faint" style="font-size:13px">Released Nov 30</div></div><div class="r"><span class="money">₱14,752.52</span><div><span class="badge t-success" style="margin-top:4px">Opened on right</span></div></div></div>
+              <div class="p-row"><div>Nov 1–15, 2026<div class="faint" style="font-size:13px">Released Nov 14</div></div><div class="r money">₱13,906.40</div></div>
+              <div class="p-row"><div>Oct 16–31, 2026<div class="faint" style="font-size:13px">Released Oct 30</div></div><div class="r money">₱14,118.75</div></div>
+            </div>
+            <button class="btn primary" style="width:100%;height:44px;justify-content:center;margin-top:12px"><svg class="i" data-i="download"></svg>Download PDF</button>
+          </div>
+          <div class="pv" id="pv-leave">
+            <p style="font:600 20px/28px var(--f-head);margin:2px 2px 12px">Leave</p>
+            <div class="p-card"><div class="p-row">Vacation leave<span class="r mono">7.5 days</span></div><div class="p-row">Sick leave<span class="r mono">5.0 days</span></div></div>
+            <button class="btn primary" style="width:100%;height:44px;justify-content:center;margin-top:12px"><svg class="i" data-i="plane"></svg>Request leave</button>
+          </div>
+          <div class="pv" id="pv-me">
+            <p style="font:600 20px/28px var(--f-head);margin:2px 2px 12px">My profile</p>
+            <div class="p-card">
+              <div class="p-row">Employee no.<span class="r mono">0007</span></div>
+              <div class="p-row">Position<span class="r">Care Coordinator</span></div>
+              <div class="p-row">Branch<span class="r">Makati HQ</span></div>
+              <div class="p-row">SSS no.<span class="r mono" aria-label="SSS number ending in 4821">••-•••••••-4821</span></div>
+              <div class="p-row">TIN<span class="r mono" aria-label="TIN ending in 000">•••-•••-•••-000</span></div>
+            </div>
+          </div>
+        </div>
+        <nav class="bnav" aria-label="Portal">
+          <button data-pv="home" aria-current="page"><svg class="i" data-i="home"></svg>Home</button>
+          <button data-pv="attendance"><svg class="i" data-i="clock"></svg>Attendance</button>
+          <button data-pv="payslips"><svg class="i" data-i="receipt"></svg>Payslips</button>
+          <button data-pv="leave"><svg class="i" data-i="plane"></svg>Leave</button>
+          <button data-pv="me"><svg class="i" data-i="user"></svg>Me</button>
+        </nav>
+      </div></div>
+    </div>
+
+    <div class="stage-col">
+      <h2>Payslip, A4 (Careview form layout)</h2>
+      <p class="cap">Follows the current Careview payslip form: two columns, fixed rows with % and # columns, a non-taxable block, and a signature block. Late and undertime sit on the deductions side as on the form, so Total Gross Pay and Total Deductions are each ₱137.93 higher than the workspace view. Net pay is identical. Company details are fictional.</p>
+      <div class="a4-wrap"><article class="a4 cvf" aria-label="Payslip preview for Andrea Villanueva">
+        <div class="pshead">
+          <div class="logo"><span class="mark" aria-hidden="true" style="width:22px;height:22px">cv</span>Careview</div>
+          <div class="co"><b>BAYANIHAN CARE SERVICES, INC.</b><small>12F Sampaguita Tower, Fictional Ave., Makati City · fictional company for prototype use</small></div>
+          <div class="ps">PAYSLIP</div>
+        </div>
+        <table class="meta"><tbody>
+          <tr><td class="k">EMPLOYEE NO.:</td><td class="mono">0007</td><td class="k">PAYROLL PERIOD:</td><td>NOVEMBER 16 – 30, 2026</td></tr>
+          <tr><td class="k">NAME:</td><td>VILLANUEVA, ANDREA C.</td><td class="k">DEPT. / CTR.:</td><td>CARE OPERATIONS</td></tr>
+          <tr><td class="k">DESIGNATION:</td><td>CARE COORDINATOR</td><td class="k">WORKING DAYS:</td><td>11 DAYS</td></tr>
+        </tbody></table>
+        <div class="body">
+          <div>
+            <div class="r h"><span>GROSS TAXABLE PAY:</span><span>%</span><span>#</span><span>AMOUNT</span></div>
+            <div class="r"><span>BASIC PAY</span><span></span><span></span><span>16,000.00</span></div>
+            <div class="r"><span>MONTHLY ALLOWANCE</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>HAZARD PAY</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>RETRO - BASIC PAY</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>OVERTIME:</span><span></span><span></span><span></span></div>
+            <div class="r i"><span>Regular</span><span>1.25</span><span>6.00</span><span>1,379.34</span></div>
+            <div class="r i"><span>Night Differential</span><span>0.10</span><span>4.00</span><span>73.56</span></div>
+            <div class="r i"><span>Rest Day</span><span>1.30</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>Rest Day OT</span><span>1.69</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>Regular Holiday</span><span>2.00</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>Regular Holiday OT</span><span>2.60</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>RH-RD</span><span>2.60</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>RH-RD OT</span><span>3.38</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>Special Holiday</span><span>0.30</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>Special Holiday OT</span><span>1.69</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>SH-RD</span><span>1.50</span><span>0</span><span>-</span></div>
+            <div class="r i"><span>SH-RD OT</span><span>1.95</span><span>0</span><span>-</span></div>
+            <div class="r"><span>ALLOWANCES:</span><span></span><span></span><span></span></div>
+            <div class="r i"><span>Supervisory</span><span></span><span></span><span>-</span></div>
+            <div class="r i"><span>Transportation</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>QUARTERLY INCENTIVE</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>PERFORMANCE INCENTIVE</span><span></span><span></span><span>-</span></div>
+            <div class="r t"><span>TOTAL GROSS TAXABLE PAY</span><span></span><span></span><span>17,452.90</span></div>
+            <div class="r gap"><span>BONUS</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>13TH MONTH PAY</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>LEAVE CONVERSION</span><span></span><span></span><span>-</span></div>
+            <div class="r"><span>EMPLOYEE SUBSIDY (RICE)</span><span></span><span></span><span>1,000.00</span></div>
+            <div class="r"><span>MEAL BENEFIT</span><span></span><span></span><span>-</span></div>
+          </div>
+          <div>
+            <div class="r rd h"><span>DEDUCTIONS:</span><span>#</span><span>AMOUNT</span></div>
+            <div class="r rd"><span>ABSENCES</span><span>0</span><span>-</span></div>
+            <div class="r rd"><span>TARDINESS / UNDERTIME (min)</span><span>45</span><span>137.93</span></div>
+            <div class="r rd gap"><span>WITHHOLDING TAX:</span><span></span><span></span></div>
+            <div class="r rd i"><span>Salary</span><span></span><span>1,012.45</span></div>
+            <div class="r rd i"><span>Incentive (Quarterly)</span><span></span><span>-</span></div>
+            <div class="r rd i"><span>Incentive (Performance)</span><span></span><span>-</span></div>
+            <div class="r rd"><span>SSS</span><span></span><span>800.00</span></div>
+            <div class="r rd"><span>PHILHEALTH</span><span></span><span>400.00</span></div>
+            <div class="r rd"><span>PAG-IBIG</span><span></span><span>100.00</span></div>
+            <div class="r rd"><span>SSS LOAN:</span><span></span><span></span></div>
+            <div class="r rd i"><span>Salary</span><span></span><span>1,250.00</span></div>
+            <div class="r rd i"><span>Calamity</span><span></span><span>-</span></div>
+            <div class="r rd"><span>HDMF LOAN:</span><span></span><span></span></div>
+            <div class="r rd i"><span>Salary</span><span></span><span>-</span></div>
+            <div class="r rd i"><span>Calamity</span><span></span><span>-</span></div>
+            <div class="r rd"><span>ADVANCES:</span><span></span><span></span></div>
+            <div class="r rd i"><span>Loan</span><span></span><span>-</span></div>
+            <div class="r rd i"><span>HMO (Dependent)</span><span></span><span>-</span></div>
+          </div>
+        </div>
+        <div class="totals"><div>TOTAL GROSS PAY <b>18,452.90</b></div><div>TOTAL DEDUCTIONS <b>3,700.38</b></div></div>
+        <div class="sum">
+          <div><span>SUMMARY:</span><span></span></div>
+          <div><span>GROSS PAY</span><b>18,452.90</b></div>
+          <div><span>DEDUCTIONS</span><b>(3,700.38)</b></div>
+          <div class="net"><span>NET PAY</span><b>14,752.52</b></div>
+        </div>
+        <div class="sig">
+          <div><i>I acknowledge receipt of the net pay shown above as payment for services rendered during the payroll period stated in this payslip.</i><div class="line">Employee’s Signature over Printed Name</div></div>
+          <div><div class="cert">Certified correct by:</div><div class="cby"><b>Maria L. Santos</b>Supervisor, Human Resources Department</div></div>
+        </div>
+        <div class="code">HR-PAY-F-001 | Revision No. 00 | Run PR-2026-11B | Generated Nov 30, 2026, 9:00 AM (Asia/Manila)</div>
+        <span class="stamp">Sample data. Statutory settings not validated.</span>
+      </article></div>
+    </div>
+  </div>
+</section>
+
+    </main>
+  </div>
+</div>
+
+<!-- Overlays -->
+<div class="scrim" id="scrim"></div>
+<div class="cmdk" id="cmdk" role="dialog" aria-modal="true" aria-label="Command palette">
+  <input id="cmdInput" placeholder="Type a name, employee no., or command" aria-label="Search" autocomplete="off">
+  <ul id="cmdList" role="listbox"></ul>
+</div>
+<aside class="sheet" id="notif" aria-label="Notifications" aria-hidden="true">
+  <div class="hd"><h2>Notifications</h2><button class="icon-btn" data-close aria-label="Close notifications"><svg class="i" data-i="x"></svg></button></div>
+  <div class="tabs" style="padding:0 12px;margin:0"><button aria-selected="true">All</button><button aria-selected="false">Approvals</button><button aria-selected="false">System</button></div>
+  <div class="notif"><span class="badge t-warning"><svg class="i" data-i="hourglass"></svg></span><div><b>Jun Castillo</b> submitted PR-2026-11B for approval<time title="Dec 6, 2026, 4:12 PM PHT">Yesterday</time><button class="btn sm" style="margin-top:8px" data-go="approval" data-close>Review</button></div></div>
+  <div class="notif"><span class="badge t-danger"><svg class="i" data-i="xoct"></svg></span><div>Cebu DTR import A-1182 has 6 rows with errors<time title="Dec 6, 2026, 10:41 AM PHT">Yesterday</time></div></div>
+  <div class="notif"><span class="badge t-info"><svg class="i" data-i="plane"></svg></span><div><b>Bea Santiago</b> requested 2 days vacation leave<time title="Dec 5, 2026, 8:15 AM PHT">2 days ago</time></div></div>
+</aside>
+<div class="dialog" id="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgTitle"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><svg class="i" data-i="checkcircle"></svg><span></span></div>
+
+<script>
+/* ---------- Icons (Lucide-style paths, ISC) ---------- */
+const I={
+ home:'<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M10 21v-6h4v6"/>',
+ users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+ userplus:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ peso:'<path d="M7 21V3h6a5 5 0 0 1 0 10H7"/><path d="M4 7h16M4 10h16"/>',
+ file:'<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>',
+ settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+ bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+ moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/>',
+ chevright:'<path d="m9 18 6-6-6-6"/>', chevdown:'<path d="m6 9 6 6 6-6"/>', chevsleft:'<path d="m11 17-5-5 5-5M18 17l-5-5 5-5"/>',
+ check:'<path d="M20 6 9 17l-5-5"/>', checkcircle:'<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+ alert:'<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+ xoct:'<path d="M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9z"/><path d="m15 9-6 6M9 9l6 6"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+ hourglass:'<path d="M5 22h14M5 2h14M17 22v-4.2a2 2 0 0 0-.6-1.4L12 12l-4.4 4.4a2 2 0 0 0-.6 1.4V22M7 2v4.2a2 2 0 0 0 .6 1.4L12 12l4.4-4.4a2 2 0 0 0 .6-1.4V2"/>',
+ lock:'<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+ send:'<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+ wallet:'<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+ download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+ upload:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/>',
+ refresh:'<path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/>',
+ calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+ trend:'<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+ chart:'<path d="M3 3v18h18"/><path d="M7 16V9M12 16V5M17 16v-4"/>',
+ shield:'<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>',
+ building:'<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M16 6h.01M12 6h.01M8 10h.01M16 10h.01M12 10h.01M8 14h.01M16 14h.01M12 14h.01"/>',
+ plane:'<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+ receipt:'<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+ eye:'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12"/><circle cx="12" cy="12" r="3"/>',
+ eyeoff:'<path d="M9.9 4.2A10 10 0 0 1 12 4c6.5 0 10 8 10 8a17 17 0 0 1-2.2 3.2M6.6 6.6C3.8 8.4 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="m2 2 20 20M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+ x:'<path d="M18 6 6 18M6 6l12 12"/>',
+ link:'<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+ calc:'<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h4"/>',
+ table:'<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/>',
+ badgecheck:'<path d="M12 2l2.4 1.8 3 .1.9 2.9 2.4 1.8-.9 2.9.9 2.9-2.4 1.8-.9 2.9-3 .1L12 22l-2.4-1.8-3-.1-.9-2.9L3.3 15.4l.9-2.9-.9-2.9 2.4-1.8.9-2.9 3-.1z"/><path d="m9 12 2 2 4-4"/>',
+ undo:'<path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-4"/>'
+};
+const ico=(n,cls='i')=>`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]||''}</svg>`;
+function paintIcons(root=document){root.querySelectorAll('svg[data-i]').forEach(s=>{s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');s.innerHTML=I[s.dataset.i]||'';s.removeAttribute('data-i')})}
+
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+
+/* ---------- State ---------- */
+const S={role:'hr',view:'hr',run:'Pending approval',wsRun:'Computed',dtrStep:3,signedAs:'hr',paid:false};
+const RUN_TONE={'Draft':['neutral','file'],'Attendance Review':['info','calendar'],'Ready for Computation':['info','calc'],'Computing':['progress','refresh'],'Computed':['progress','calc'],'Pending Approval':['warning','hourglass'],'Pending approval':['warning','hourglass'],'Returned for correction':['danger','undo'],'Approved':['success','badgecheck'],'Released':['success','send'],'Paid':['success','wallet'],'Closed':['locked','lock']};
+const badge=(label,kind)=>{const [t,i]=RUN_TONE[label]||[kind||'neutral','info'];return `<span class="badge t-${t}">${ico(i)}${label}</span>`};
+
+const ROLES={
+ hr:{me:'MT',name:'Maricel Tan',nav:[['Overview'],['home','Home','hr'],['users','Employees'],['clock','Attendance'],['Payroll'],['badgecheck','Approvals','approval',1],['peso','Payroll runs'],['file','Reports'],['Admin'],['settings','Settings']]},
+ payroll:{me:'JC',name:'Jun Castillo',nav:[['Overview'],['home','Home'],['Payroll'],['peso','Payroll runs','workspace'],['upload','DTR imports','dtr'],['badgecheck','Approval status','approval'],['wallet','Loans and adjustments'],['file','Payroll registers']]},
+ bookkeeping:{me:'RA',name:'Rina Aquino',nav:[['Overview'],['home','Accounting','book'],['Records'],['table','Journal entries'],['shield','Remittances'],['download','Bank files'],['file','Cost reports']]},
+ employee:{me:'AV',name:'Andrea Villanueva',nav:[]}
+};
+const DEFAULT_VIEW={hr:'hr',payroll:'workspace',bookkeeping:'book',employee:'portal'};
+const CRUMBS={hr:['Home'],approval:['Payroll','Approvals','PR-2026-11B'],workspace:['Payroll','Runs','PR-2026-11B'],dtr:['Attendance','DTR imports','A-1182'],book:['Accounting','Overview'],portal:['Portal']};
+
+function renderNav(){
+  const r=ROLES[S.role];
+  $('#nav').innerHTML=r.nav.map(n=>{
+    if(n.length===1) return `<div class="navgroup">${n[0]}</div>`;
+    const [ic,label,view,count]=n;
+    return `<a href="#" data-nav="${view||''}" title="${label}" ${view===S.view?'aria-current="page"':''}>${ico(ic)}<span class="label">${label}</span>${count?`<span class="count">${count}</span>`:''}</a>`;
+  }).join('');
+  $('#meAvatar').textContent=r.me;
+}
+function renderCrumbs(){
+  const c=CRUMBS[S.view]||['Home'];
+  $('#crumbs').innerHTML=c.map((x,i)=>i===c.length-1?`<span aria-current="page">${x}</span>`:`<a href="#" style="color:inherit;text-decoration:none">${x}</a>${ico('chevright')}`).join('');
+}
+function go(view){
+  S.view=view;
+  $$('.view').forEach(v=>v.classList.toggle('active',v.id==='v-'+view));
+  $('#shell').classList.toggle('portal',view==='portal');
+  renderNav();renderCrumbs();
+  if(view==='hr'&&!reduced&&!go.staggered){$('#hrBento').classList.add('stagger');[...$('#hrBento').children].forEach((c,i)=>c.style.animationDelay=(i*30)+'ms');go.staggered=true}
+  if(view==='approval') renderApproval();
+  if(view==='workspace') renderWorkspace();
+  window.scrollTo(0,0);$('#main').focus({preventScroll:true});
+}
+function setRole(role){
+  S.role=role;S.signedAs=role==='payroll'?'payroll':'hr';
+  $$('.seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.role===role));
+  go(DEFAULT_VIEW[role]);
+}
+
+/* ---------- Payroll data (sample; gross − deductions = net per row) ---------- */
+const EMP=[
+ {no:'0007',name:'Andrea Villanueva',ini:'AV',pos:'Care Coordinator',br:'Makati',g:'18,314.97',d:'3,562.45',n:'14,752.52',chk:['warning','Late 45 min']},
+ {no:'0023',name:'Rafael Ocampo',ini:'RO',pos:'Senior Caregiver',br:'Davao',g:'26,712.40',d:'5,844.90',n:'20,867.50',chk:['warning','OT 22.5 h']},
+ {no:'0012',name:'Marco Dizon',ini:'MD',pos:'Caregiver',br:'Cebu',g:'21,450.00',d:'3,987.20',n:'17,462.80',chk:['warning','Holiday work']},
+ {no:'0019',name:'Bea Santiago',ini:'BS',pos:'HR Assistant',br:'Makati',g:'14,880.50',d:'2,101.35',n:'12,779.15',chk:['success','OK']},
+ {no:'0031',name:'Lea Fernandez',ini:'LF',pos:'Caregiver',br:'Cebu',g:'12,940.00',d:'1,522.60',n:'11,417.40',chk:['success','OK']},
+ {no:'0044',name:'Joaquin Reyes',ini:'JR',pos:'Driver',br:'Makati',g:'17,205.75',d:'2,960.10',n:'14,245.65',chk:['success','OK']}
+];
+const TRAIL={
+ earn:[
+  ['Basic pay','Compensation #C-0007-3, eff. Jan 1, 2024','32,000.00/mo','0.5 mo','₱32,000.00 ÷ 2','16,000.00'],
+  ['Overtime','DTR A-1179, Nov 19 and Nov 24','229.89/h','6.00 h','₱183.91 × 1.25 × 6.00','1,379.34'],
+  ['Night differential','DTR A-1179, Nov 24, 22:00–02:00','18.39/h','4.00 h','₱183.91 × 0.10 × 4.00','73.56'],
+  ['Rice allowance','Benefit setup, de minimis','1,000.00','1','Fixed per cutoff','1,000.00'],
+  ['Late and undertime','DTR A-1179, Nov 18, in 08:45','183.91/h','0.75 h','−(₱183.91 × 0.75)','−137.93']
+ ],
+ ded:[
+  ['SSS contribution','SSS table v2026.1 (sample)','Bracket','1','Employee share, half-month','800.00'],
+  ['PhilHealth contribution','PhilHealth table v2026.1 (sample)','Rate','1','Employee share, half-month','400.00'],
+  ['Pag-IBIG contribution','HDMF table v2026.1 (sample)','Fixed','1','Employee share','100.00'],
+  ['Withholding tax','BIR semi-monthly table (sample)','Bracket','1','On taxable ₱17,014.97','1,012.45'],
+  ['SSS salary loan','Loan L-0007-02, 6 of 24','1,250.00','1','Fixed amortization','1,250.00']
+ ]
+};
+function trailHTML(){
+  const row=r=>`<div class="c lbl">${r[0]}</div><div class="c"><a class="src" href="#">${ico('link')}${r[1]}</a></div><div class="c r money">${r[2]}</div><div class="c r mono">${r[3]}</div><div class="c formula">${r[4]}</div><div class="c r money ${r[5].startsWith('−')?'neg':''}">${r[5]}</div>`;
+  return `<div class="trail" id="trail">
+   <div class="trail-head"><h3>How net pay was computed</h3><span class="note">${ico('calc')}Hourly rate ₱32,000.00 × 12 ÷ 261 days ÷ 8 h = ₱183.91</span><span class="sample">${ico('alert')}Statutory tables are samples, not validated</span></div>
+   <div class="rail" role="table" aria-label="Calculation breakdown for 0007 Andrea Villanueva">
+    <div class="hd">Item</div><div class="hd">Source</div><div class="hd r">Rate</div><div class="hd r">Qty</div><div class="hd">Formula</div><div class="hd r">Result (₱)</div>
+    <div class="sec">Earnings</div>
+    ${TRAIL.earn.map(row).join('')}
+    <div class="c lbl sum">Gross pay</div><div class="c sum"></div><div class="c sum"></div><div class="c sum"></div><div class="c sum formula">Sum of earnings</div><div class="c r sum money">18,314.97</div>
+    <div class="sec">Deductions</div>
+    ${TRAIL.ded.map(row).join('')}
+    <div class="c lbl sum">Total deductions</div><div class="c sum"></div><div class="c sum"></div><div class="c sum"></div><div class="c sum formula">Sum of deductions</div><div class="c r sum money">3,562.45</div>
+    <div class="c lbl net">Net pay</div><div class="c net"></div><div class="c net"></div><div class="c net"></div><div class="c net formula">₱18,314.97 − ₱3,562.45</div><div class="c r net money">14,752.52</div>
+   </div></div>`;
+}
+function empCell(e){return `<div class="emp"><span class="avatar">${e.ini}</span><div>${e.name}<small>${e.no}, ${e.pos}</small></div></div>`}
+function chk(c){return c[0]==='success'?`<span class="badge t-success">${ico('check')}${c[1]}</span>`:`<span class="badge t-warning">${ico('alert')}${c[1]}</span>`}
+let openRow='0007';
+function renderWorkspace(){
+  const steps=['Select period','Review employees','Validate attendance','Compute','Review','Submit','Release'];
+  const cur=S.wsRun==='Pending approval'?5:4;
+  $('#wsStepper').innerHTML=steps.map((s,i)=>`<li class="${i<cur?'done':i===cur?'cur':''} ${i>cur&&i>=5?'locked':''}" ${i===cur?'aria-current="step"':''}><span class="n">${i<cur?ico('check'):i+1}</span>${s}${i===6&&cur<6?ico('lock'):''}</li>`).join('');
+  $('#wsStatus').innerHTML=badge(S.wsRun);
+  const sub=$('#submitRun');sub.disabled=S.wsRun!=='Computed';sub.innerHTML=S.wsRun==='Computed'?ico('send')+'Submit for approval':ico('hourglass')+'Waiting for HR approval';
+  $('#wsRows').innerHTML=EMP.map(e=>{
+    const open=e.no===openRow;
+    return `<tr class="${open?'open':''}" aria-expanded="${open}" data-row="${e.no}"><td><button class="expander" aria-label="${open?'Hide':'Show'} breakdown for ${e.name}" aria-controls="d-${e.no}">${ico('chevright')}</button></td><td>${empCell(e)}</td><td>${e.br}</td><td class="num">${e.g}</td><td class="num">${e.d}</td><td class="num"><b style="font-weight:500">${e.n}</b></td><td>${chk(e.chk)}</td></tr>`+
+     (open?`<tr class="detail" id="d-${e.no}"><td colspan="7">${e.no==='0007'?trailHTML():`<div class="trail"><p class="muted">Breakdown for ${e.name} follows the same structure. Only 0007 is filled in for this prototype.</p><p class="money" style="margin-top:6px">${e.g} − ${e.d} = ${e.n}</p></div>`}</td></tr>`:'');
+  }).join('');
+}
+$('#wsRows').addEventListener('click',ev=>{
+  const tr=ev.target.closest('tr[data-row]');if(!tr)return;
+  openRow=openRow===tr.dataset.row?null:tr.dataset.row;renderWorkspace();
+  const t=$('#trail');if(t&&!reduced){t.classList.add('drawing')}
+});
+$('#submitRun').addEventListener('click',()=>{
+  dialog(`<h2 id="dlgTitle">Submit payroll for approval?</h2><p>Submit <b>PR-2026-11B</b> for HR approval: <b>148 employees</b>, net <span class="money">₱2,572,232.25</span>, Nov 16–30, 2026. You can't edit the run after you submit it.</p><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="okSubmit">Submit for approval</button></div>`);
+  $('#okSubmit').onclick=()=>{S.wsRun='Pending approval';closeAll();renderWorkspace();toast('Submitted PR-2026-11B for approval')};
+});
+
+/* ---------- Approval ---------- */
+function renderApproval(){
+  const isPreparer=S.signedAs==='payroll';
+  $('#apStatus').innerHTML=badge(S.run);
+  $('#mc').innerHTML=`<div class="who"><span class="avatar">JC</span><div>Jun Castillo<small>Prepared, Payroll Officer</small></div></div><span class="sep" aria-hidden="true"></span>
+   <div class="who"><span class="avatar" style="background:var(--accent-soft);color:var(--accent-text)">${isPreparer?'JC':'MT'}</span><div>${isPreparer?'Jun Castillo (you)':'Maricel Tan (you)'}<small>${isPreparer?'Signed in, Payroll Officer':'Approver, HR / Super Admin'}</small></div></div>
+   <span class="ok">${isPreparer?`<span class="badge t-danger">${ico('xoct')}Same person, can't approve</span>`:`<span class="badge t-success">${ico('check')}Preparer and approver are different people</span>`}</span>
+   <span class="seg" style="background:var(--surface-2)" role="group" aria-label="Prototype: signed in as"><button data-as="hr" aria-pressed="${!isPreparer}" style="color:var(--text)">As HR</button><button data-as="payroll" aria-pressed="${isPreparer}" style="color:var(--text)">As preparer</button></span>`;
+  $('#apRows').innerHTML=EMP.map(e=>`<tr><td>${empCell(e)}</td><td>${e.br}</td><td class="num">${e.g}</td><td class="num">${e.d}</td><td class="num">${e.n}</td><td>${chk(e.chk)}</td></tr>`).join('');
+  const done=S.run!=='Pending approval';
+  $('#apBar').innerHTML=done?`<span class="msg">${badge(S.run)} ${S.run==='Approved'?'Approved by Maricel Tan just now. The Payroll Officer can now release it.':'Returned to Jun Castillo with your reason.'}</span><span class="end"><button class="btn" id="resetRun">Reset prototype</button></span>`:
+   isPreparer?`<span class="msg block">${ico('lock')}You prepared this run. Another HR / Super Admin must approve it.</span><span class="end"><button class="btn" disabled>Return for correction</button><button class="btn primary" disabled>${ico('badgecheck')}Approve payroll</button></span>`:
+   `<span class="msg">${ico('info')}Approving locks the run. The Payroll Officer releases payslips after approval.</span><span class="end"><button class="btn danger" id="doReturn">${ico('undo')}Return for correction</button><button class="btn primary" id="doApprove">${ico('badgecheck')}Approve payroll</button></span>`;
+  paintIcons($('#apBar'));
+}
+$('#v-approval').addEventListener('click',ev=>{
+  const as=ev.target.closest('[data-as]');if(as){S.signedAs=as.dataset.as;renderApproval();return}
+  if(ev.target.closest('#resetRun')){S.run='Pending approval';renderApproval();return}
+  if(ev.target.closest('#doApprove')){
+    dialog(`<h2 id="dlgTitle">Approve this payroll?</h2><p>Approve <b>PR-2026-11B</b>: <b>148 employees</b>, net <span class="money">₱2,572,232.25</span>, Nov 16–30, 2026. After approval, the run is locked and can be released to employees.</p><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="okApprove">Approve payroll</button></div>`);
+    $('#okApprove').onclick=()=>{S.run='Approved';closeAll();renderApproval();toast('Approved PR-2026-11B')};
+  }
+  if(ev.target.closest('#doReturn')){
+    dialog(`<h2 id="dlgTitle">Return for correction</h2><p class="muted">The run goes back to Jun Castillo. Your reason is saved on the run history and sent to him.</p><label for="reason">Reason (required)</label><textarea id="reason" aria-describedby="reasonHelp" placeholder="Example: Recheck OT for 0023; Nov 24 hours exceed the approved request."></textarea><p class="help" id="reasonHelp">At least 10 characters. <span id="rc">0</span>/10</p><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="okReturn" disabled>Return to preparer</button></div>`);
+    const ta=$('#reason');ta.focus();ta.oninput=()=>{const n=ta.value.trim().length;$('#rc').textContent=n;$('#okReturn').disabled=n<10};
+    $('#okReturn').onclick=()=>{S.run='Returned for correction';closeAll();renderApproval();toast('Returned PR-2026-11B to the preparer')};
+  }
+});
+
+/* ---------- DTR import ---------- */
+const DSTEPS=['Upload','Map columns','Validate','Review discrepancies','Confirm','Results'];
+const ERRORS=[
+ [37,'0099','Nov 18','08:00','17:04','Employee number 0099 is not in the Cebu roster. Check the device enrollment, or exclude the row.','Exclude'],
+ [214,'0031','Nov 20','08:02','07:55','Time-out (07:55) is earlier than time-in (08:02). Fix it in the source file or enter it manually.','Fix'],
+ [288,'0057','Nov 23','08:11','—','Missing time-out. Add the punch or file a manual adjustment.','Fix'],
+ [289,'0057','Nov 23','08:11','17:15','Duplicate time-in for the same date (also on row 288).','Exclude'],
+ [455,'0012','Dec 1','08:00','17:00','Date is outside the period Nov 16–30, 2026.','Exclude'],
+ [590,'0063','Nov 26','8.05','17:00','Time “8.05” can’t be read. Use HH:MM, for example 08:05.','Fix']
+];
+const WARNS=[
+ [131,'0012','Nov 24','08:00','21:30','3.5 h overtime has no approved OT request.'],
+ [402,'0012','Nov 30','08:10','19:30','Worked on a regular holiday (Bonifacio Day). Holiday pay rules will apply.'],
+ [512,'0063','Nov 17','10:22','19:00','Late by more than 2 hours.'],
+ [540,'0068','Nov 22','07:58','16:02','Work on a scheduled rest day (Sunday).'],
+ [233,'0031','Nov 25','08:00','15:30','Undertime of 1.5 hours.']
+];
+let dtrTab='errors';
+function renderDTR(){
+  $('#dtrStepper').innerHTML=DSTEPS.map((s,i)=>{const n=i+1;const cls=n<S.dtrStep?'done':n===S.dtrStep?'cur':'';return `<li class="${cls}" ${n===S.dtrStep?'aria-current="step"':''}><button data-dstep="${n}" ${n>S.dtrStep+1?'disabled':''}><span class="n">${n<S.dtrStep?ico('check'):n}</span>${s}</button></li>`}).join('');
+  let h='';
+  if(S.dtrStep===1) h=`<div class="drop">${ico('upload')}<h3 style="margin:10px 0 4px;color:var(--text)">Drop the biometrics export here</h3><p>CSV or XLSX, up to 10 MB. Uploaded: <b class="mono">biometrics_cebu_nov16-30.csv</b> (616 rows)</p><button class="btn primary" style="margin-top:16px" data-dstep="2">Continue to mapping</button></div>`;
+  if(S.dtrStep===2) h=`<div class="card"><div class="card-h"><h3>Match file columns to Careview fields</h3><span class="meta">Saved template: ZKTeco Cebu</span></div><div class="card-b">${[['EnNo','Employee no.','0012, 0031, 0057'],['DateTime (date part)','Date','2026-11-16'],['DateTime (first)','Time in','08:00, 07:58'],['DateTime (last)','Time out','17:04, 17:15'],['Mode','Ignore','0, 1']].map(r=>`<div class="map-row"><span class="mono">${r[0]}</span>${ico('chevright')}<select class="select" aria-label="Target field for ${r[0]}"><option>${r[1]}</option></select><span class="faint mono" style="font-size:12px">${r[2]}</span></div>`).join('')}<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px"><button class="btn" data-dstep="1">Back</button><button class="btn primary" data-dstep="3">Validate 616 rows</button></div></div></div>`;
+  if(S.dtrStep===3){
+    const rows=dtrTab==='errors'?ERRORS:WARNS;
+    h=`<div class="counts" aria-live="polite">
+      <div class="count"><span class="ic t-success">${ico('checkcircle')}</span><div><b>598</b><span>Valid rows</span></div></div>
+      <div class="count"><span class="ic t-warning">${ico('alert')}</span><div><b>12</b><span>Warnings, review before payroll</span></div></div>
+      <div class="count"><span class="ic t-danger">${ico('xoct')}</span><div><b>6</b><span>Errors, fix or exclude to continue</span></div></div>
+    </div>
+    <div class="tabs" role="tablist"><button role="tab" data-dtab="errors" aria-selected="${dtrTab==='errors'}">${ico('xoct')}Errors 6</button><button role="tab" data-dtab="warnings" aria-selected="${dtrTab==='warnings'}">${ico('alert')}Warnings 12</button><button class="btn sm ghost" style="margin-left:auto;border:0">${ico('download')}Download report</button></div>
+    <div class="tbl-wrap"><table aria-label="${dtrTab}"><thead><tr><th class="num">Row</th><th>Emp no.</th><th>Date</th><th class="num">In</th><th class="num">Out</th><th>Issue</th><th>Action</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr><td class="num">${r[0]}</td><td class="mono">${r[1]}</td><td>${r[2]}</td><td class="num">${r[3]}</td><td class="num">${r[4]}</td><td><span class="issue" style="color:${dtrTab==='errors'?'var(--danger-text)':'var(--warning-text)'}">${ico(dtrTab==='errors'?'xoct':'alert')}<span style="color:var(--text)">${r[5]}</span></span></td><td>${dtrTab==='errors'?`<button class="btn sm">${r[6]}</button>`:'<span class="badge t-neutral">Review in step 4</span>'}</td></tr>`).join('')}
+    ${dtrTab==='warnings'?'<tr><td colspan="7" class="faint">7 more warnings: 4 unapproved OT, 2 undertime, 1 rest-day work</td></tr>':''}
+    </tbody></table></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px"><button class="btn" data-dstep="2">Back</button><button class="btn primary" data-dstep="4">Exclude 6 rows and continue</button></div>`;
+  }
+  if(S.dtrStep>=4) h=`<div class="card"><div class="card-b" style="padding-top:16px"><h3>${DSTEPS[S.dtrStep-1]}</h3><p class="muted" style="margin:6px 0 14px">${S.dtrStep===4?'12 discrepancies against schedules: accept, override with a reason, or flag for HR.':S.dtrStep===5?'Import 610 rows for 43 employees into Nov 16–30, 2026. 6 rows excluded. I reviewed 12 warnings.':'Imported 610 rows as A-1182. Payroll lines will cite this import.'}</p><div style="display:flex;gap:8px"><button class="btn" data-dstep="${S.dtrStep-1}">Back</button>${S.dtrStep<6?`<button class="btn primary" data-dstep="${S.dtrStep+1}">${S.dtrStep===5?'Import 610 rows':'Continue'}</button>`:`<button class="btn primary" data-go="workspace">Open payroll run</button>`}</div></div></div>`;
+  $('#dtrBody').innerHTML=h;
+}
+$('#v-dtr').addEventListener('click',ev=>{
+  const s=ev.target.closest('[data-dstep]');if(s&&!s.disabled){S.dtrStep=+s.dataset.dstep;renderDTR();if(S.dtrStep===6)toast('Imported 610 rows as A-1182')}
+  const t=ev.target.closest('[data-dtab]');if(t){dtrTab=t.dataset.dtab;renderDTR()}
+});
+
+/* ---------- Charts (single series, hand-drawn SVG) ---------- */
+function trendChart(){
+  const d=[['Sep 1–15',2431560.75],['Sep 16–30',2455118.30],['Oct 1–15',2449902.15],['Oct 16–31',2481337.60],['Nov 1–15',2498410.90],['Nov 16–30',2572232.25]];
+  const W=520,H=170,p={l:44,r:12,t:14,b:26},min=2400000,max=2600000;
+  const x=i=>p.l+i*(W-p.l-p.r)/(d.length-1), y=v=>p.t+(1-(v-min)/(max-min))*(H-p.t-p.b);
+  const grid=[2400000,2500000,2600000].map(v=>`<line x1="${p.l}" x2="${W-p.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)"/><text x="${p.l-8}" y="${y(v)+4}" text-anchor="end" font-size="11" fill="var(--text-faint)" font-family="Geist Mono">${(v/1e6).toFixed(1)}M</text>`).join('');
+  const path=d.map((v,i)=>`${i?'L':'M'}${x(i)},${y(v[1])}`).join('');
+  const pts=d.map((v,i)=>`<circle cx="${x(i)}" cy="${y(v[1])}" r="${i===d.length-1?5:3.5}" fill="var(--surface)" stroke="var(--primary)" stroke-width="2"/><rect x="${x(i)-30}" y="${p.t}" width="60" height="${H-p.t-p.b}" fill="transparent" data-tip="${v[0]}|₱${v[1].toLocaleString('en-PH',{minimumFractionDigits:2})}" data-x="${x(i)}" data-y="${y(v[1])}" tabindex="0" aria-label="${v[0]}: ₱${v[1].toLocaleString('en-PH',{minimumFractionDigits:2})}"/><text x="${x(i)}" y="${H-6}" text-anchor="middle" font-size="11" fill="var(--text-faint)">${v[0].replace(/ .*/,'')} ${i%2?'B':'A'}</text>`).join('');
+  $('#trendChart').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Net payroll rose from 2.43 million pesos in early September to 2.57 million in late November">${grid}<path d="${path}" fill="none" stroke="var(--primary)" stroke-width="2"/>${pts}<text x="${x(5)-8}" y="${y(2572232.25)-12}" text-anchor="end" font-size="12" fill="var(--text)" font-family="Geist Mono">₱2.57M</text></svg><div class="tip"></div>`;
+  bindTips('#trendChart');
+}
+function branchChart(){
+  const d=[['Makati HQ',1598402.10],['Cebu',893117.85],['Davao',604695.65]];
+  const max=1600000;
+  $('#branchChart').innerHTML=`<div role="img" aria-label="Gross payroll cost by branch: Makati 1,598,402.10; Cebu 893,117.85; Davao 604,695.65; total 3,096,215.60">`+d.map(v=>`<div style="display:grid;grid-template-columns:84px 1fr;gap:10px;align-items:center;padding:7px 0"><span style="font-size:13px">${v[0]}</span><div style="position:relative;height:28px"><div data-tip="${v[0]}|₱${v[1].toLocaleString('en-PH',{minimumFractionDigits:2})}" style="position:absolute;inset:0 auto 0 0;width:${v[1]/max*62}%;background:var(--primary);border-radius:0 4px 4px 0"></div><span class="money" style="position:absolute;left:calc(${v[1]/max*62}% + 8px);top:5px;font-size:13px">${v[1].toLocaleString('en-PH',{minimumFractionDigits:2})}</span></div></div>`).join('')+`</div><div style="display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:8px;font-size:13px"><span class="muted">Total gross</span><span class="money">₱3,096,215.60</span></div><div class="tip"></div>`;
+  bindTips('#branchChart');
+}
+function bindTips(sel){
+  const box=$(sel),tip=box.querySelector('.tip');
+  const show=el=>{const [a,b]=el.dataset.tip.split('|');tip.innerHTML=`${a}<br><b>${b}</b>`;const r=box.getBoundingClientRect(),er=el.getBoundingClientRect();
+    if(el.dataset.x){const svg=box.querySelector('svg').getBoundingClientRect();const k=svg.width/520;tip.style.left=(el.dataset.x*k)+'px';tip.style.top=(el.dataset.y*k)+'px'}else{tip.style.left=(er.right-r.left)+'px';tip.style.top=(er.top-r.top)+'px'}
+    tip.classList.add('show')};
+  box.querySelectorAll('[data-tip]').forEach(el=>{el.addEventListener('mouseenter',()=>show(el));el.addEventListener('focus',()=>show(el));el.addEventListener('mouseleave',()=>tip.classList.remove('show'));el.addEventListener('blur',()=>tip.classList.remove('show'))});
+}
+
+/* ---------- Bookkeeping ---------- */
+function renderBook(){$('#bkStatus').innerHTML=badge(S.paid?'Paid':'Released');const b=$('#markPaid');b.disabled=S.paid;b.innerHTML=ico('wallet')+(S.paid?'Marked as paid':'Mark as paid')}
+$('#markPaid').addEventListener('click',()=>{
+  dialog(`<h2 id="dlgTitle">Mark PR-2026-11A as paid?</h2><p>Confirm that the bank credited net pay of <span class="money">₱2,498,410.90</span> to 148 employees for Nov 1–15, 2026.</p><div class="foot"><button class="btn" data-close>Cancel</button><button class="btn primary" id="okPaid">Mark as paid</button></div>`);
+  $('#okPaid').onclick=()=>{S.paid=true;closeAll();renderBook();toast('Marked PR-2026-11A as paid')};
+});
+
+/* ---------- Portal ---------- */
+const ATT=[['Mon Nov 16','8:00 AM','5:02 PM','success','Present'],['Tue Nov 17','7:56 AM','5:00 PM','success','Present'],['Wed Nov 18','8:45 AM','5:01 PM','warning','Late 45 min'],['Thu Nov 19','7:58 AM','7:00 PM','success','OT 2.0 h'],['Fri Nov 20','8:01 AM','5:03 PM','success','Present'],['Mon Nov 23','7:59 AM','5:00 PM','success','Present'],['Tue Nov 24','1:00 PM','2:00 AM','success','OT 4.0 h, ND 4.0 h'],['Mon Nov 30','—','—','progress','Holiday']];
+$('#pAtt').innerHTML='<h3>Nov 16–30, 2026</h3>'+ATT.map(a=>`<div class="p-row"><div>${a[0]}<div class="faint mono" style="font-size:12.5px">${a[1]} – ${a[2]}</div></div><span class="r badge t-${a[3]}">${a[4]}</span></div>`).join('')+'<p class="faint" style="font-size:13px;margin-top:8px">Showing 8 of 11 workdays.</p>';
+function pv(name){
+  $$('.pv').forEach(p=>p.classList.toggle('active',p.id==='pv-'+name));
+  $$('.bnav button').forEach(b=>{if(b.dataset.pv===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  if(name==='payslips'){const a=$('.a4');a.style.outline='3px solid var(--accent)';a.style.outlineOffset='6px';setTimeout(()=>{a.style.outline='';},1400)}
+}
+$('#v-portal').addEventListener('click',ev=>{const b=ev.target.closest('[data-pv]');if(b)pv(b.dataset.pv)});
+$('#eye').addEventListener('click',e=>{const b=e.currentTarget,hide=b.getAttribute('aria-pressed')!=='true';b.setAttribute('aria-pressed',hide);b.setAttribute('aria-label',hide?'Show amounts':'Hide amounts');b.innerHTML=ico(hide?'eyeoff':'eye');$$('[data-amt]').forEach(a=>a.textContent=hide?'₱ ••••••':a.dataset.amt)});
+
+/* ---------- Overlays ---------- */
+let lastFocus=null;
+function openLayer(el){lastFocus=document.activeElement;$('#scrim').classList.add('show');el.classList.add('show');el.setAttribute('aria-hidden','false')}
+function closeAll(){['#cmdk','#dlg','#notif'].forEach(s=>{$(s).classList.remove('show');$(s).setAttribute('aria-hidden','true')});$('#scrim').classList.remove('show');lastFocus&&lastFocus.focus&&lastFocus.focus()}
+function dialog(html){const d=$('#dlg');d.innerHTML=html;openLayer(d);(d.querySelector('.primary:not(:disabled)')||d.querySelector('button')).focus()}
+function toast(msg){const t=$('#toast');t.querySelector('span').textContent=msg;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2600)}
+$('#scrim').onclick=closeAll;
+document.addEventListener('click',ev=>{
+  const g=ev.target.closest('[data-go]');if(g){ev.preventDefault();if(g.hasAttribute('data-close'))closeAll();if(g.dataset.go==='approval'&&S.role==='bookkeeping')return;go(g.dataset.go);return}
+  if(ev.target.closest('[data-close]')){closeAll();return}
+  const n=ev.target.closest('[data-nav]');if(n){ev.preventDefault();if(n.dataset.nav)go(n.dataset.nav);else toast(`${n.title} is not part of this prototype`)}
+});
+$$('.seg button[data-role]').forEach(b=>b.onclick=()=>setRole(b.dataset.role));
+$('#collapse').onclick=()=>{const c=$('#shell').classList.toggle('collapsed');$('#collapse').setAttribute('aria-label',c?'Expand sidebar':'Collapse sidebar')};
+$('#openNotif').onclick=()=>{openLayer($('#notif'));$('#notif [data-close]').focus()};
+addEventListener('scroll',()=>$('#top').classList.toggle('scrolled',scrollY>8),{passive:true});
+
+/* Theme */
+function setTheme(t){document.documentElement.dataset.theme=t;$('#theme').innerHTML=ico(t==='dark'?'sun':'moon');$('#theme').setAttribute('aria-label',t==='dark'?'Switch to light theme':'Switch to dark theme')}
+$('#theme').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+
+/* Command palette */
+const CMDS=[['Navigate','home','HR dashboard',()=>setRole('hr')],['Navigate','badgecheck','Approve payroll PR-2026-11B',()=>{setRole('hr');go('approval')}],['Navigate','peso','Payroll workspace PR-2026-11B',()=>setRole('payroll')],['Navigate','upload','Import DTR',()=>{setRole('payroll');go('dtr')}],['Navigate','table','Accounting overview',()=>setRole('bookkeeping')],['Navigate','user','Employee portal',()=>setRole('employee')],['Employees','user','0007 Andrea Villanueva, Makati',()=>{setRole('payroll');openRow='0007';go('workspace')}],['Employees','user','0012 Marco Dizon, Cebu',()=>{setRole('payroll');openRow='0012';go('workspace')}],['Actions','moon','Toggle dark mode',()=>$('#theme').click()]];
+let cmdSel=0,cmdRes=CMDS;
+function renderCmd(){const q=$('#cmdInput').value.toLowerCase();cmdRes=CMDS.filter(c=>c[2].toLowerCase().includes(q));cmdSel=Math.min(cmdSel,Math.max(cmdRes.length-1,0));let g='';
+  $('#cmdList').innerHTML=cmdRes.length?cmdRes.map((c,i)=>{const head=c[0]!==g?`<li class="grp" role="presentation">${g=c[0]}</li>`:'';return head+`<li class="it" role="option" data-ci="${i}" aria-selected="${i===cmdSel}">${ico(c[1])}${c[2]}${i===cmdSel?'<span class="hint">Enter</span>':''}</li>`}).join(''):'<li class="grp">No matches. Try a name or an employee number like 0007.</li>'}
+function openCmd(){$('#cmdInput').value='';cmdSel=0;renderCmd();openLayer($('#cmdk'));$('#cmdInput').focus()}
+$('#openCmd').onclick=openCmd;
+$('#cmdInput').oninput=()=>{cmdSel=0;renderCmd()};
+$('#cmdList').onclick=e=>{const li=e.target.closest('[data-ci]');if(li){closeAll();cmdRes[+li.dataset.ci][3]()}};
+document.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openCmd();return}
+  if(e.key==='Escape'){closeAll();return}
+  if($('#cmdk').classList.contains('show')){
+    if(e.key==='ArrowDown'){e.preventDefault();cmdSel=Math.min(cmdSel+1,cmdRes.length-1);renderCmd()}
+    if(e.key==='ArrowUp'){e.preventDefault();cmdSel=Math.max(cmdSel-1,0);renderCmd()}
+    if(e.key==='Enter'&&cmdRes[cmdSel]){closeAll();cmdRes[cmdSel][3]()}
+  }
+});
+
+/* Init */
+paintIcons();
+setTheme(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+trendChart();branchChart();renderDTR();renderBook();
+setRole('hr');
+</script>
+</body>
+</html>
