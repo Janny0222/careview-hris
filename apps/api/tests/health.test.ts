@@ -52,3 +52,28 @@ describe('api skeleton', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/stack|secret internals|at /);
   });
 });
+
+describe('body parser errors', () => {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  it('malformed JSON returns 400 VALIDATION_FAILED with a UUID correlationId', async () => {
+    const res = await request(createApp({}))
+      .post('/api/v1/x')
+      .set('Content-Type', 'application/json')
+      .send('{"a":');
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    expect(res.body.error.correlationId).toMatch(uuid);
+    expect(res.headers['x-request-id']).toBe(res.body.error.correlationId);
+  });
+
+  it('body over 1mb returns 413', async () => {
+    const res = await request(createApp({}))
+      .post('/api/v1/x')
+      .set('Content-Type', 'application/json')
+      .send(JSON.stringify({ a: 'x'.repeat(1024 * 1024 + 10) }));
+    expect(res.status).toBe(413);
+    expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(res.body.error.correlationId).toMatch(uuid);
+  });
+});
