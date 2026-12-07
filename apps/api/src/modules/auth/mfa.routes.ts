@@ -1,11 +1,10 @@
-import type { PermissionKey } from '@careview/shared';
 import { mfaDisableSchema, mfaVerifyLoginSchema, totpSchema } from '@careview/validation';
-import { Router, type Request, type RequestHandler } from 'express';
+import type { Request } from 'express';
 import type { ZodType } from 'zod';
 import { getAuditContext } from '../../middleware/audit-context.ts';
-import { createAuthenticate } from '../../middleware/authenticate.ts';
+import type { RouteTable } from '../../routes/route-binder.ts';
 import { AppError } from '../../utils/app-error.ts';
-import type { AuthService, RequestMeta } from './auth.service.ts';
+import type { RequestMeta } from './auth.service.ts';
 import { clearMfaPendingCookie, COOKIE, setSessionCookies } from './cookies.ts';
 import type { MfaService } from './mfa.service.ts';
 import { randomToken } from './tokens.ts';
@@ -31,32 +30,16 @@ function parse<T>(schema: ZodType<T>, body: unknown): T {
 }
 
 /**
- * Stand-in for Task 9's `requirePermission`: loads the caller's effective permissions the same
- * way `/auth/me` does. Task 9 replaces this with `requirePermission('session:revoke_any')`.
+ * Mounted at /api/v1/auth/mfa. Guards come from routeRegistry: enroll accepts MFA_ENROLL-scoped
+ * and full sessions, disable requires session:revoke_any. CSRF is applied app-wide (verify-login
+ * is exempt).
  */
-function requirePermissionKey(service: AuthService, key: PermissionKey): RequestHandler {
-  return async (req, _res, next) => {
-    const me = await service.me(requireAuth(req).userId);
-    if (!me.permissions.includes(key)) {
-      throw new AppError(403, 'FORBIDDEN', 'You do not have permission to do this');
-    }
-    next();
-  };
-}
-
-/** Mounted at /api/v1/auth/mfa. CSRF is applied app-wide (verify-login is exempt). */
-export function mfaRoutes(authService: AuthService, mfa: MfaService): Router {
-  const router = Router();
-  const authenticate = createAuthenticate(authService);
-
-  // Scoped (enrollment) and full sessions may both enroll.
-  const allowEnroll = authenticate({ allowScopes: ['MFA_ENROLL'] });
-
-  router.post('/enroll/start', allowEnroll, async (req, res) => {
+export function mfaRoutes(router: RouteTable, mfa: MfaService): void {
+  router.post('/enroll/start', async (req, res) => {
     res.json(await mfa.enrollStart(requireAuth(req).userId));
   });
 
-  router.post('/enroll/confirm', allowEnroll, async (req, res) => {
+  router.post('/enroll/confirm', async (req, res) => {
     const { code } = parse(totpSchema, req.body);
     const { userId, sessionId } = requireAuth(req);
     const result = await mfa.enrollConfirm(userId, sessionId, code, meta(req));
@@ -90,15 +73,8 @@ export function mfaRoutes(authService: AuthService, mfa: MfaService): Router {
     res.json({ user: me });
   });
 
-  router.post(
-    '/disable',
-    authenticate(),
-    requirePermissionKey(authService, 'session:revoke_any'),
-    async (req, res) => {
-      await mfa.disable(requireAuth(req).userId, parse(mfaDisableSchema, req.body), meta(req));
-      res.status(204).end();
-    },
-  );
-
-  return router;
+  router.post('/disable', async (req, res) => {
+    await mfa.disable(requireAuth(req).userId, parse(mfaDisableSchema, req.body), meta(req));
+    res.status(204).end();
+  });
 }

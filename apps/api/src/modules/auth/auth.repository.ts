@@ -1,4 +1,4 @@
-import type { PermissionKey, RoleCode } from '@careview/shared';
+import type { RoleCode } from '@careview/shared';
 import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 import { User } from '../users/users.models.ts';
@@ -34,18 +34,6 @@ export const authRepository = {
       { replacements: { userId }, type: QueryTypes.SELECT },
     );
     return rows.map((r) => r.code);
-  },
-
-  /** Union of the permissions granted by all of the user's roles. */
-  async permissionKeys(userId: string): Promise<PermissionKey[]> {
-    const rows = await sequelize.query<{ key: PermissionKey }>(
-      `SELECT DISTINCT p.key FROM user_roles ur
-       JOIN role_permissions rp ON rp.role_id = ur.role_id
-       JOIN permissions p ON p.id = rp.permission_id
-       WHERE ur.user_id = :userId ORDER BY p.key`,
-      { replacements: { userId }, type: QueryTypes.SELECT },
-    );
-    return rows.map((r) => r.key);
   },
 
   /**

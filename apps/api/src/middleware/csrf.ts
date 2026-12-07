@@ -6,7 +6,12 @@ import { AppError } from '../utils/app-error.ts';
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 /** Paths relative to /api/v1 that run before the client holds a CSRF cookie or session. */
-const EXEMPT = new Set(['/auth/login', '/auth/refresh', '/auth/mfa/verify-login']);
+const EXEMPT = new Set([
+  '/auth/login',
+  '/auth/refresh',
+  '/auth/activate',
+  '/auth/mfa/verify-login',
+]);
 
 function normalize(path: string): string {
   // Express matches routes case-insensitively and ignores a trailing slash; mirror that here.

@@ -1,20 +1,22 @@
-import { Router, type RequestHandler } from 'express';
-import { createAuthenticate } from '../../middleware/authenticate.ts';
+import type { RequestHandler } from 'express';
+import type { RouteTable } from '../../routes/route-binder.ts';
 import { authController } from './auth.controller.ts';
 import type { AuthService } from './auth.service.ts';
 
-/** Mounted at /api/v1/auth. CSRF is applied app-wide under /api/v1 by createApp. */
-export function authRoutes(service: AuthService, loginRateLimiter: RequestHandler): Router {
-  const router = Router();
+/**
+ * Mounted at /api/v1/auth. Authentication, scopes and permissions come from routeRegistry; CSRF
+ * is applied app-wide under /api/v1 by createApp.
+ */
+export function authRoutes(
+  r: RouteTable,
+  service: AuthService,
+  loginRateLimiter: RequestHandler,
+): void {
   const c = authController(service);
-  const authenticate = createAuthenticate(service);
-  const allowEnroll = authenticate({ allowScopes: ['MFA_ENROLL'] });
-
-  router.post('/login', loginRateLimiter, c.login);
-  router.post('/refresh', c.refresh);
-  // No authenticate: logout must work with an expired access token (falls back to cv_rt).
-  router.post('/logout', c.logout);
-  router.get('/me', allowEnroll, c.me);
-  router.post('/sessions/revoke-all', authenticate(), c.revokeAll);
-  return router;
+  r.post('/login', loginRateLimiter, c.login);
+  r.post('/refresh', c.refresh);
+  // Self-authenticated in the registry: must work with an expired access token (cv_rt fallback).
+  r.post('/logout', c.logout);
+  r.get('/me', c.me);
+  r.post('/sessions/revoke-all', c.revokeAll);
 }

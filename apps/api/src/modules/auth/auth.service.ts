@@ -5,6 +5,7 @@ import type { Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
+import { rbacService, type RbacService } from '../rbac/rbac.service.ts';
 import type { User } from '../users/users.models.ts';
 import type { Session, SessionScope } from './auth.models.ts';
 import { authRepository, type AuthRepository } from './auth.repository.ts';
@@ -51,6 +52,8 @@ export interface AuthServiceOptions {
   now?: () => Date;
   audit?: AuditService;
   repo?: AuthRepository;
+  /** Effective permissions for /auth/me. */
+  rbac?: RbacService;
 }
 
 const invalidCredentials = () =>
@@ -66,6 +69,7 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
   const now = opts.now ?? (() => new Date());
   const audit = opts.audit ?? auditService;
   const repo = opts.repo ?? authRepository;
+  const rbac = opts.rbac ?? rbacService;
 
   /**
    * Grace cache for the refresh-token race (two tabs refreshing at once): session id -> the
@@ -108,13 +112,13 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
   async function buildMe(user: User): Promise<MeDto> {
     const [roles, permissions] = await Promise.all([
       repo.roleCodes(user.id),
-      repo.permissionKeys(user.id),
+      rbac.getEffectivePermissions(user.id),
     ]);
     return {
       id: user.id,
       email: user.email,
       roles,
-      permissions,
+      permissions: [...permissions].sort(),
       mfaEnabled: user.mfaEnabled,
       mustEnrollMfa: requiresMfa(roles) && !user.mfaEnabled,
     };

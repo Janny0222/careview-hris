@@ -4,7 +4,8 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { createSequelize } from '../src/db/sequelize.ts';
 import { getAuditContext } from '../src/middleware/audit-context.ts';
-import { auditRoutes, auditService, GENESIS_HASH, type AuditEntry } from '../src/modules/audit/index.ts';
+import { auditService, GENESIS_HASH, type AuditEntry } from '../src/modules/audit/index.ts';
+import { listAuditLogs } from '../src/modules/audit/audit.controller.ts';
 import { resetDb, testSequelize } from './setup/db.ts';
 
 const entry = (over: Partial<AuditEntry> = {}): AuditEntry => ({
@@ -175,18 +176,19 @@ describe('getAuditContext', () => {
   });
 });
 
-describe('GET audit logs (router mounted by test)', () => {
+describe('GET audit logs (handler mounted by test)', () => {
   beforeEach(resetDb);
   const app = () =>
     createApp({
       extraRoutes: (r) => {
-        r.use('/api/v1/audit-logs', auditRoutes());
+        // The real route (/api/v1/audit-logs) needs audit:read; this tests the listing itself.
+        r.get('/test/audit-logs', listAuditLogs(auditService));
       },
     });
 
   it('paginates newest first with the list envelope', async () => {
     for (let i = 0; i < 5; i++) await auditService.record(entry({ resourceId: `p${i}` }));
-    const res = await request(app()).get('/api/v1/audit-logs?page=2&pageSize=2');
+    const res = await request(app()).get('/test/audit-logs?page=2&pageSize=2');
     expect(res.status).toBe(200);
     expect(res.body.meta).toEqual({ page: 2, pageSize: 2, total: 5 });
     expect(res.body.data.map((d: { resourceId: string }) => d.resourceId)).toEqual(['p2', 'p1']);
@@ -197,7 +199,7 @@ describe('GET audit logs (router mounted by test)', () => {
     await auditService.record(entry({ action: 'auth.login', resourceType: 'session', resourceId: 's1' }));
     await auditService.record(entry({ resourceId: 'u1', actorUserId: ACTOR }));
     await auditService.record(entry({ resourceId: 'u2' }));
-    const get = (q: string) => request(app()).get(`/api/v1/audit-logs?${q}`);
+    const get = (q: string) => request(app()).get(`/test/audit-logs?${q}`);
     expect((await get('action=auth.login')).body.meta.total).toBe(1);
     expect((await get('resourceType=user')).body.meta.total).toBe(2);
     expect((await get('resourceId=u2')).body.meta.total).toBe(1);
@@ -215,7 +217,7 @@ describe('GET audit logs (router mounted by test)', () => {
     'actorUserId=nope',
     'from=yesterday',
   ])('rejects invalid query %s with 400 VALIDATION_FAILED', async (q) => {
-    const res = await request(app()).get(`/api/v1/audit-logs?${q}`);
+    const res = await request(app()).get(`/test/audit-logs?${q}`);
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });

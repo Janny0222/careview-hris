@@ -19,8 +19,21 @@ import {
   type AuthService,
 } from './modules/auth/index.ts';
 import { createMfaService, mfaRoutes, type MfaService } from './modules/auth/index.ts';
+import { createAuthenticate } from './middleware/authenticate.ts';
+import { auditRoutes } from './modules/audit/index.ts';
+import { rbacService } from './modules/rbac/index.ts';
+import {
+  activationRoutes,
+  createUsersService,
+  rolesRoutes,
+  usersRoutes,
+  type UsersService,
+} from './modules/users/index.ts';
+import { createRouteBinder } from './routes/route-binder.ts';
 import { healthRoutes } from './modules/health/health.routes.ts';
 import { logger as defaultLogger } from './utils/logger.ts';
+
+export { PUBLIC_ROUTES, routeRegistry, type RouteSpec } from './routes/registry.ts';
 
 export interface AppDeps {
   logger?: Logger;
@@ -30,6 +43,8 @@ export interface AppDeps {
   authService?: AuthService;
   /** MFA service; defaults to one sharing the auth service's clock. */
   mfaService?: MfaService;
+  /** User admin service; defaults to one sharing the auth service's clock. */
+  usersService?: UsersService;
   /**
    * Rate limiter for POST /api/v1/auth/login. Defaults to a fresh in-memory limiter per app, so
    * each createApp() call (and each test) has its own counters.
@@ -53,14 +68,18 @@ export function createApp(deps: AppDeps = {}): express.Express {
   app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
   app.use('/api/v1', csrf);
   const authService = deps.authService ?? defaultAuthService;
-  app.use(
-    '/api/v1/auth',
-    authRoutes(authService, deps.loginRateLimiter ?? createLoginRateLimiter()),
-  );
-  app.use(
-    '/api/v1/auth/mfa',
-    mfaRoutes(authService, deps.mfaService ?? createMfaService({ auth: authService })),
-  );
+  const mfaService = deps.mfaService ?? createMfaService({ auth: authService });
+  const usersService = deps.usersService ?? createUsersService({ now: authService.now });
+  const loginRateLimiter = deps.loginRateLimiter ?? createLoginRateLimiter();
+  // Every /api/v1 route is mounted through the binder: guards come from routeRegistry.
+  const routes = createRouteBinder(app, createAuthenticate(authService));
+  routes.mount('/api/v1/auth', (r) => authRoutes(r, authService, loginRateLimiter));
+  routes.mount('/api/v1/auth', (r) => activationRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/auth/mfa', (r) => mfaRoutes(r, mfaService));
+  routes.mount('/api/v1/users', (r) => usersRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/roles', (r) => rolesRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
+  routes.assertComplete();
   if (deps.extraRoutes) {
     const router = express.Router();
     deps.extraRoutes(router);
