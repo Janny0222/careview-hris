@@ -78,6 +78,29 @@ The scratch container and network are always removed.
 Note: restoring rolls back everything after the backup, including audit entries. The
 `backup.log` line for the file tells you the audit head at that point.
 
+## TLS and proxies
+
+The shipped configuration assumes the **web (nginx) container is the edge**: clients connect
+to it directly and TLS terminates there.
+
+- The api runs with `TRUST_PROXY=1` (set in `docker-compose.prod.yml`). It trusts exactly one
+  hop, nginx, and takes the client IP from the last `X-Forwarded-For` entry, the one nginx
+  appended from `$remote_addr`. This IP feeds the login rate limiter and the audit `actor_ip`.
+- nginx sends HSTS only when `$scheme` is `https` (the `map $scheme $hsts_header` in
+  `infrastructure/docker/nginx.conf`) and forwards `X-Forwarded-Proto $scheme`.
+
+If TLS terminates at an **upstream proxy or load balancer** in front of nginx, change these
+settings together, or every client will look like the proxy and HSTS will never be sent:
+
+1. api: set `TRUST_PROXY=2` (the upstream proxy plus nginx). Better, list the exact proxy
+   addresses: `TRUST_PROXY=<lb-ip-or-cidr>, <docker-subnet-cidr>`. `true` is rejected.
+2. nginx: key HSTS on the forwarded scheme by replacing `map $scheme $hsts_header` with
+   `map $http_x_forwarded_proto $hsts_header`. Pass the original scheme through with
+   `proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`.
+3. Make sure the upstream proxy overwrites any client-supplied `X-Forwarded-For` and
+   `X-Forwarded-Proto` rather than appending to them unchecked. Do not publish the web port
+   anywhere except to that proxy.
+
 ## Recorded timings
 
 Local verification run on 2026-12-07 (Windows 11, Docker Desktop 29.9.3, Git Bash; `age` not

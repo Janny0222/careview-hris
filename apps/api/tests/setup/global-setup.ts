@@ -7,8 +7,11 @@ export default async function setup(project: TestProject): Promise<void> {
   for (const [key, value] of Object.entries(project.config.env)) {
     process.env[key] ??= String(value);
   }
-  const url = process.env.DATABASE_URL_TEST_MIGRATOR;
-  if (!url) throw new Error('DATABASE_URL_TEST_MIGRATOR is not set');
+  // Optional in src/config/env.ts; the test harness is where they are required.
+  for (const key of ['DATABASE_URL_TEST', 'DATABASE_URL_TEST_MIGRATOR']) {
+    if (!process.env[key]) throw new Error(`${key} is not set (required by the test harness)`);
+  }
+  const url = process.env.DATABASE_URL_TEST_MIGRATOR as string;
   const { runMigrations } = await import('../../src/db/migrator.ts');
   await runMigrations(url);
 }

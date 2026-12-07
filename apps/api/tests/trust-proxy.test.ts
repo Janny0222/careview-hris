@@ -12,15 +12,21 @@ function appWith(trustProxy: string | undefined): express.Express {
 }
 
 describe('TRUST_PROXY', () => {
-  it('parses unset/false as false, digits as a hop count, true as true, other text as-is', () => {
+  it('parses unset/false as false, digits as a hop count, and IP/CIDR lists', () => {
     const base = { ...process.env, TRUST_PROXY: undefined };
     expect(parseEnv(base).TRUST_PROXY).toBe(false);
     expect(parseEnv({ ...base, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
     expect(parseEnv({ ...base, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
-    expect(parseEnv({ ...base, TRUST_PROXY: 'true' }).TRUST_PROXY).toBe(true);
-    expect(parseEnv({ ...base, TRUST_PROXY: 'loopback, 10.0.0.0/8' }).TRUST_PROXY).toBe(
-      'loopback, 10.0.0.0/8',
+    expect(parseEnv({ ...base, TRUST_PROXY: 'loopback, 10.0.0.0/8,::1' }).TRUST_PROXY).toBe(
+      'loopback, 10.0.0.0/8, ::1',
     );
+  });
+
+  it('rejects true (trust every hop) and malformed entries', () => {
+    const base = { ...process.env, TRUST_PROXY: undefined };
+    for (const bad of ['true', '10.0.0.0/33', 'nginx', '1.2.3.4/8/1', '1,2']) {
+      expect(() => parseEnv({ ...base, TRUST_PROXY: bad }), bad).toThrow(/TRUST_PROXY/);
+    }
   });
 
   it('by default ignores X-Forwarded-For', async () => {

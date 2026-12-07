@@ -1,5 +1,5 @@
-import { env } from '../config/env.ts';
+import { env, requireEnv } from '../config/env.ts';
 import { runMigrations } from './migrator.ts';
 
-await runMigrations(env.DATABASE_URL_MIGRATOR);
+await runMigrations(requireEnv(env, 'DATABASE_URL_MIGRATOR'));
 console.log('migrations up to date');

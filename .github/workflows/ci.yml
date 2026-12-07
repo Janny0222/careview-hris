@@ -34,7 +34,6 @@ jobs:
 
     # DEV/CI-ONLY values (same throwaways as apps/api/.env.example); used by e2e's dev servers.
     env:
-      NODE_ENV: development
       DATABASE_URL: postgres://careview_app:app_dev_only@localhost:5434/careview
       DATABASE_URL_MIGRATOR: postgres://careview_migrator:migrator_dev_only@localhost:5434/careview
       DATABASE_URL_TEST: postgres://careview_app:app_dev_only@localhost:5434/careview_test
@@ -80,6 +79,8 @@ jobs:
 
       - name: E2E
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          NODE_ENV: development # dev servers over plain http (non-Secure cookies)
         run: pnpm e2e
 
       - name: Upload Playwright report

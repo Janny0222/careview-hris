@@ -1,5 +1,9 @@
-# Production stack. Secrets come from infrastructure/compose/.env.production (gitignored);
-# start from .env.production.example. Run from the repo root:
+# Production stack. Secrets come from three gitignored env files next to this one, each given
+# only to the services that need it (start from the matching .example):
+#   .env.production.db      postgres superuser + role passwords   -> postgres only
+#   .env.production.app     app role URL + app secrets            -> api, worker, migrate
+#   .env.production.migrate migrator (DDL) URL                    -> migrate only
+# Run from the repo root:
 #   docker compose -f infrastructure/compose/docker-compose.prod.yml up -d --build
 # Postgres is NOT published on the host; only web is (WEB_PORT, default 8080).
 name: careview-prod
@@ -9,19 +13,21 @@ x-api: &api
     context: ../..
     dockerfile: infrastructure/docker/api.Dockerfile
   image: careview-api:local
-  env_file: .env.production
+  env_file: .env.production.app
   restart: unless-stopped
 
 services:
   postgres:
     image: postgres:18
-    env_file: .env.production
+    env_file: .env.production.db
     volumes:
       - pgdata:/var/lib/postgresql
       # Same roles/databases init as dev; passwords come from the env file.
       - ../docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U postgres -d careview']
+      # TCP, not the socket: during initdb only the temporary socket-only server is up, and
+      # migrate connects over TCP.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d careview']
       interval: 5s
       timeout: 5s
       retries: 20
@@ -30,6 +36,7 @@ services:
   migrate:
     <<: *api
     command: ['node', 'dist/migrate-cli.js']
+    env_file: [.env.production.app, .env.production.migrate]
     restart: 'no'
     depends_on:
       postgres:

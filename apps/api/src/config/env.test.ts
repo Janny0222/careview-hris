@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEnv } from './env.ts';
+import { parseEnv, requireEnv } from './env.ts';
 
 const base = {
   NODE_ENV: 'test',
@@ -36,5 +36,24 @@ describe('parseEnv', () => {
 
   it('allows DEMO_PASSWORD outside production', () => {
     expect(parseEnv({ ...base, DEMO_PASSWORD: 'x' }).DEMO_PASSWORD).toBe('x');
+  });
+
+  it('parses without the migrator and test URLs outside test mode (api/worker in production)', () => {
+    const appOnly = Object.fromEntries(
+      Object.entries(base).filter(([k]) => !k.startsWith('DATABASE_URL_')),
+    );
+    expect(Object.keys(appOnly)).not.toContain('DATABASE_URL_MIGRATOR');
+    const env = parseEnv({ ...appOnly, NODE_ENV: 'production' });
+    expect(env.DATABASE_URL_MIGRATOR).toBeUndefined();
+    expect(env.DATABASE_URL_TEST).toBeUndefined();
+    expect(() => requireEnv(env, 'DATABASE_URL_MIGRATOR')).toThrow(/DATABASE_URL_MIGRATOR/);
+  });
+
+  it('requires DATABASE_URL_TEST when NODE_ENV=test', () => {
+    expect(() => parseEnv({ ...base, DATABASE_URL_TEST: undefined })).toThrow(/DATABASE_URL_TEST/);
+  });
+
+  it('requireEnv returns a set optional URL', () => {
+    expect(requireEnv(parseEnv(base), 'DATABASE_URL_MIGRATOR')).toBe(base.DATABASE_URL_MIGRATOR);
   });
 });

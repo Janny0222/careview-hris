@@ -23,13 +23,13 @@ export interface MigrationModule {
  * (a filesystem glob would not). A test checks this list against the files in this folder.
  */
 export const migrations: readonly MigrationModule[] = [
-  { name: '0001-extensions-and-grants.ts', ...m0001 },
-  { name: '0002-identity.ts', ...m0002 },
-  { name: '0003-company-settings.ts', ...m0003 },
-  { name: '0004-jobs-progress.ts', ...m0004 },
-  { name: '0005-audit.ts', ...m0005 },
-  { name: '0006-session-scope.ts', ...m0006 },
-  { name: '0007-activation.ts', ...m0007 },
-  { name: '0008-user-activated-at.ts', ...m0008 },
-  { name: '0009-seed-company-settings.ts', ...m0009 },
+  { ...m0001, name: '0001-extensions-and-grants.ts' },
+  { ...m0002, name: '0002-identity.ts' },
+  { ...m0003, name: '0003-company-settings.ts' },
+  { ...m0004, name: '0004-jobs-progress.ts' },
+  { ...m0005, name: '0005-audit.ts' },
+  { ...m0006, name: '0006-session-scope.ts' },
+  { ...m0007, name: '0007-activation.ts' },
+  { ...m0008, name: '0008-user-activated-at.ts' },
+  { ...m0009, name: '0009-seed-company-settings.ts' },
 ];

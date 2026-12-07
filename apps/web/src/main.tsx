@@ -1,3 +1,4 @@
+import './lib/zod-config';
 import '@fontsource-variable/inter';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource/geist-mono/400.css';

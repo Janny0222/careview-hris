@@ -1,5 +1,5 @@
 import { Sequelize } from 'sequelize';
-import { env } from '../config/env.ts';
+import { env, requireEnv } from '../config/env.ts';
 
 export function createSequelize(url: string): Sequelize {
   return new Sequelize(url, {
@@ -11,5 +11,5 @@ export function createSequelize(url: string): Sequelize {
 
 /** The app instance connects as `careview_app`. Tests never touch the dev database. */
 export const sequelize: Sequelize = createSequelize(
-  env.NODE_ENV === 'test' ? env.DATABASE_URL_TEST : env.DATABASE_URL,
+  env.NODE_ENV === 'test' ? requireEnv(env, 'DATABASE_URL_TEST') : env.DATABASE_URL,
 );

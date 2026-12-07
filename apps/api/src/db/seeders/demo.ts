@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ROLE_CODES, PRIVILEGED_ROLES, type RoleCode } from '@careview/shared';
 import { generateSecret } from 'otplib';
 import { QueryTypes } from 'sequelize';
-import { env } from '../../config/env.ts';
+import { env, requireEnv } from '../../config/env.ts';
 import { hashPassword } from '../../modules/auth/password.ts';
 import { encrypt } from '../../utils/crypto.ts';
 import { createSequelize } from '../sequelize.ts';
@@ -31,7 +31,7 @@ async function main(): Promise<void> {
   }
 
   // The migrator connection writes regardless of the app role's grants.
-  const db = createSequelize(env.DATABASE_URL_MIGRATOR);
+  const db = createSequelize(requireEnv(env, 'DATABASE_URL_MIGRATOR'));
   const secrets: Record<string, { totpSecret: string }> = {};
   try {
     const roleRows = await db.query<{ id: string; code: string }>('SELECT id, code FROM roles', {

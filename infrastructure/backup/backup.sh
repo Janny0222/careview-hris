@@ -20,6 +20,8 @@ start=$SECONDS
 name="careview-$(date '+%Y%m%d-%H%M').dump.age"
 out="$BACKUP_DIR/$name"
 [ ! -e "$out" ] || die "$out already exists"
+# Never leave a half-written file behind on failure.
+trap 'rm -f -- "$out.partial"' EXIT
 
 # Chain head BEFORE the dump: every entry up to it is inside the dump, so the restore test can
 # require this hash to be present.

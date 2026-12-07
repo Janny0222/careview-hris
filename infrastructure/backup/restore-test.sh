@@ -82,9 +82,6 @@ log "audit:verify (as careview_app, from $API_IMAGE)"
 docker run --rm --network "$scratch" \
   -e NODE_ENV=production \
   -e DATABASE_URL="postgres://careview_app:$app_pw@$scratch:5432/careview" \
-  -e DATABASE_URL_MIGRATOR="postgres://careview_migrator:$mig_pw@$scratch:5432/careview" \
-  -e DATABASE_URL_TEST="postgres://careview_app:$app_pw@$scratch:5432/careview_test" \
-  -e DATABASE_URL_TEST_MIGRATOR="postgres://careview_migrator:$mig_pw@$scratch:5432/careview_test" \
   -e JWT_SECRET="$(random_hex 32)" \
   -e DATA_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
   -e CORS_ORIGIN=http://restore-test.invalid \

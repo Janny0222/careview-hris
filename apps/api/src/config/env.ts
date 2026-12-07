@@ -1,25 +1,51 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 
-/**
- * Express `trust proxy` value: unset/'false' -> false (default), 'true' -> true, digits -> hop
- * count (e.g. '1' behind one nginx), anything else -> passed through (IP/subnet list).
- */
-function parseTrustProxy(v: string | undefined): boolean | number | string {
-  const t = v?.trim();
-  if (t === undefined || t === '' || t === 'false') return false;
-  if (t === 'true') return true;
-  if (/^\d+$/.test(t)) return Number(t);
-  return t;
+const TRUST_PROXY_NAMES = new Set(['loopback', 'linklocal', 'uniquelocal']);
+
+/** One entry of a TRUST_PROXY list: an IP, an IP/prefix CIDR, or an express subnet name. */
+function isTrustedProxyEntry(entry: string): boolean {
+  if (TRUST_PROXY_NAMES.has(entry)) return true;
+  const [addr = '', prefix, ...rest] = entry.split('/');
+  const family = isIP(addr);
+  if (family === 0 || rest.length > 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d+$/.test(prefix)) return false;
+  return Number(prefix) <= (family === 4 ? 32 : 128);
 }
+
+/**
+ * Express `trust proxy`: unset/'false' -> false (default; req.ip is the socket peer), digits ->
+ * hop count (e.g. '1' behind one nginx), or a comma list of proxy IPs/CIDRs/subnet names.
+ * 'true' (trust every hop, so any client can spoof X-Forwarded-For) is rejected.
+ */
+const trustProxy = z
+  .string()
+  .optional()
+  .transform((v, ctx): false | number | string => {
+    const t = v?.trim();
+    if (t === undefined || t === '' || t === 'false') return false;
+    if (/^\d+$/.test(t)) return Number(t);
+    const entries = t.split(',').map((e) => e.trim());
+    if (t !== 'true' && entries.every(isTrustedProxyEntry)) return entries.join(', ');
+    ctx.addIssue({
+      code: 'custom',
+      message: "must be 'false', a hop count, or a list of proxy IPs/CIDRs ('true' is not allowed)",
+    });
+    return z.NEVER;
+  });
 
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
+    /** The app role (DML only). The only database URL the api and worker need in production. */
     DATABASE_URL: z.string().min(1),
-    DATABASE_URL_MIGRATOR: z.string().min(1),
-    DATABASE_URL_TEST: z.string().min(1),
-    DATABASE_URL_TEST_MIGRATOR: z.string().min(1),
+    /** Owner/DDL role. Only migrate-cli and the demo seeder need it; see requireEnv. */
+    DATABASE_URL_MIGRATOR: z.string().min(1).optional(),
+    /** Test database URLs: only the test harness (NODE_ENV=test) needs them. */
+    DATABASE_URL_TEST: z.string().min(1).optional(),
+    DATABASE_URL_TEST_MIGRATOR: z.string().min(1).optional(),
     JWT_SECRET: z.string().min(32),
     DATA_ENCRYPTION_KEY: z
       .string()
@@ -30,14 +56,27 @@ const schema = z
     ARGON2_MEMORY_COST: z.coerce.number().int().positive().default(19456),
     ARGON2_TIME_COST: z.coerce.number().int().positive().default(2),
     ARGON2_PARALLELISM: z.coerce.number().int().positive().default(1),
-    TRUST_PROXY: z.string().optional().transform(parseTrustProxy),
+    TRUST_PROXY: trustProxy,
   })
   .refine((e) => !(e.NODE_ENV === 'production' && e.DEMO_PASSWORD !== undefined), {
     message: 'DEMO_PASSWORD must not be set when NODE_ENV=production',
     path: ['DEMO_PASSWORD'],
+  })
+  .refine((e) => e.NODE_ENV !== 'test' || e.DATABASE_URL_TEST !== undefined, {
+    message: 'DATABASE_URL_TEST is required when NODE_ENV=test',
+    path: ['DATABASE_URL_TEST'],
   });
 
 export type Env = Readonly<z.infer<typeof schema>>;
+
+type OptionalKey = 'DATABASE_URL_MIGRATOR' | 'DATABASE_URL_TEST' | 'DATABASE_URL_TEST_MIGRATOR';
+
+/** An optional setting that this entrypoint needs: returns it, or fails with a clear message. */
+export function requireEnv(e: Env, key: OptionalKey): string {
+  const value = e[key];
+  if (value === undefined) throw new Error(`${key} is required here but not set`);
+  return value;
+}
 
 export function parseEnv(source: Record<string, string | undefined>): Env {
   return Object.freeze(schema.parse(source));
