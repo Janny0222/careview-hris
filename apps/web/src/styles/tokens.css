@@ -1,0 +1,110 @@
+/*
+ * Design tokens from docs/phase-1/09-ui-ux-design.md §2. Components never use raw hex: they use
+ * these variables through Tailwind (see globals.css) or the shadcn semantic aliases below.
+ * Theme switches with data-theme="light|dark" on <html>.
+ */
+:root {
+  /* Brand and neutrals (§2.1) */
+  --primary: #4f46e5;
+  --primary-strong: #4338ca;
+  --primary-soft: #eef2ff;
+  --primary-text: #4338ca;
+  --primary-contrast: #ffffff;
+  --frame: #0f172a;
+  --frame-2: #1a2440;
+  --frame-text: #cbd5e1;
+  --frame-muted: #8391ab;
+  --frame-active: #818cf8;
+  --frame-strong: #ffffff;
+  /* QR codes need a light quiet zone in both themes. */
+  --qr-quiet: #ffffff;
+  --teal: #14b8a6;
+  --teal-text: #0f766e;
+  --teal-soft: #f0fdfa;
+  --bg: #f8fafc;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-faint: #64748b;
+  --link: #4338ca;
+
+  /* Status (§2.2): fills/icons, AA text variants, soft backgrounds */
+  --success: #10b981;
+  --success-text: #047857;
+  --success-soft: #ecfdf5;
+  --warning: #f59e0b;
+  --warning-text: #b45309;
+  --warning-soft: #fffbeb;
+  --danger: #ef4444;
+  --danger-text: #b91c1c;
+  --danger-soft: #fef2f2;
+
+  /* Elevation (§2.4) */
+  --elev-1: 0 1px 2px rgb(15 23 42 / 0.06), 0 2px 8px rgb(15 23 42 / 0.04);
+  --elev-2: 0 12px 32px rgb(15 23 42 / 0.14);
+
+  /* Motion (§7) */
+  --ease-out-cv: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* shadcn/ui semantic aliases */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface);
+  --popover-foreground: var(--text);
+  --primary-foreground: var(--primary-contrast);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--text);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--surface-2);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger-text);
+  --border: var(--line);
+  --input: var(--line-strong);
+  --ring: var(--primary);
+  --radius: 10px;
+
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --primary: #6366f1;
+  --primary-strong: #4f46e5;
+  --primary-soft: #1e1b4b;
+  --primary-text: #a5b4fc;
+  --frame: #0a1020;
+  --frame-2: #141d33;
+  --teal: #2dd4bf;
+  --teal-text: #5eead4;
+  --teal-soft: #042f2e;
+  --bg: #0f172a;
+  --surface: #151e33;
+  --surface-2: #1c2740;
+  --line: #26334f;
+  --line-strong: #34446a;
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --text-faint: #7c8ba5;
+  --link: #a5b4fc;
+
+  --success-text: #6ee7b7;
+  --success-soft: #052e25;
+  --warning-text: #fcd34d;
+  --warning-soft: #3a2a07;
+  --danger-text: #fca5a5;
+  --danger-soft: #3b1111;
+
+  /* Dark mode swaps shadows for a hairline (§2.4). */
+  --elev-1: 0 0 0 1px var(--line);
+  --elev-2: 0 16px 40px rgb(0 0 0 / 0.45);
+
+  /* Focus ring and links use the AA-safe light indigo on navy (§2.1, §8). */
+  --ring: #a5b4fc;
+
+  color-scheme: dark;
+}

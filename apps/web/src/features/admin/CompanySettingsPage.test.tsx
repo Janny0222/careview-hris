@@ -1,0 +1,89 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { describe, expect, it } from 'vitest';
+import { routes } from '@/app/router';
+import { makeMe } from '@/test/fixtures';
+import { renderRoutes } from '@/test/render';
+import { server } from '@/test/server';
+
+const company = {
+  id: '0190a0b0-0000-7000-8000-0000000000c1',
+  legalName: 'Sample Company Inc.',
+  tradeName: null,
+  address: null,
+  tinLast4: '6789',
+  sssEmployerNo: null,
+  philhealthEmployerNo: null,
+  pagibigEmployerNo: null,
+  rdoCode: null,
+  version: 3,
+};
+
+function mockCompanyApi(put: Parameters<typeof http.put>[1]) {
+  server.use(
+    http.get('/api/v1/company', () => HttpResponse.json({ company })),
+    http.get('/api/v1/settings', () =>
+      HttpResponse.json({ data: [{ key: 'app.timezone', value: 'Asia/Manila', version: 1 }] }),
+    ),
+    http.put('/api/v1/company', put),
+  );
+}
+
+async function renderPage() {
+  renderRoutes(routes, { me: makeMe(['SUPER_ADMIN']), initialEntries: ['/hr/company'] });
+  return screen.findByLabelText('Legal name');
+}
+
+describe('CompanySettingsPage', () => {
+  it('shows only the last 4 TIN digits and sends only changed fields with the version', async () => {
+    let body: unknown;
+    mockCompanyApi(async ({ request }) => {
+      body = await request.json();
+      return HttpResponse.json({ company: { ...company, tradeName: 'Sample', version: 4 } });
+    });
+    const legalName = await renderPage();
+    expect(legalName).toHaveValue('Sample Company Inc.');
+    expect(screen.getByText(/Current TIN ends in 6789/)).toBeInTheDocument();
+    expect(screen.getByLabelText('TIN')).toHaveValue('');
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('Trade name'), 'Sample');
+    await user.click(screen.getByRole('button', { name: 'Save company profile' }));
+
+    await screen.findByText('Company profile saved');
+    expect(body).toEqual({ tradeName: 'Sample', version: 3 });
+  });
+
+  it('explains a version conflict instead of overwriting', async () => {
+    mockCompanyApi(() =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'VERSION_CONFLICT',
+            message: 'The company profile was changed by someone else; reload and try again',
+            correlationId: 'c',
+          },
+        },
+        { status: 409 },
+      ),
+    );
+    await renderPage();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText('RDO code'), '050');
+    await user.click(screen.getByRole('button', { name: 'Save company profile' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Someone else changed this. Reload to see the latest.');
+    expect(within(alert).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+  });
+
+  it('lists settings for editing', async () => {
+    mockCompanyApi(() => HttpResponse.json({ company }));
+    await renderPage();
+
+    expect(await screen.findByText('Asia/Manila')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Time zone' })).toBeInTheDocument();
+  });
+});
