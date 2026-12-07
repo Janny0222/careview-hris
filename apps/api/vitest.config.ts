@@ -4,6 +4,9 @@ export default defineConfig({
   test: {
     name: '@careview/api',
     environment: 'node',
+    // Test files share one database, so they must not run in parallel.
+    fileParallelism: false,
+    globalSetup: ['./tests/setup/global-setup.ts'],
     // Dev/test-only values so `pnpm test` works without a real .env.
     env: {
       NODE_ENV: 'test',

@@ -4,7 +4,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import type { Logger } from 'pino';
+import type { Sequelize } from 'sequelize';
 import { env } from './config/env.ts';
+import { sequelize as defaultSequelize } from './db/sequelize.ts';
 import { errorHandler } from './middleware/error-handler.ts';
 import { notFound } from './middleware/not-found.ts';
 import { requestId } from './middleware/request-id.ts';
@@ -13,6 +15,8 @@ import { logger as defaultLogger } from './utils/logger.ts';
 
 export interface AppDeps {
   logger?: Logger;
+  /** Database used by /readyz; defaults to the app instance. */
+  sequelize?: Sequelize;
   /** Mounts extra routes before 404 handling (used by tests). */
   extraRoutes?: (router: express.Router) => void;
 }
@@ -27,7 +31,7 @@ export function createApp(deps: AppDeps = {}): express.Express {
   app.use(cookieParser());
   app.use(requestId);
   app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
-  app.use(healthRoutes());
+  app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
   if (deps.extraRoutes) {
     const router = express.Router();
     deps.extraRoutes(router);
