@@ -110,6 +110,20 @@ export const authRepository = {
     return rows.length === 1;
   },
 
+  /**
+   * Gives back the reservation taken by `reserveAttempt` (counter minus one, floor 0) without
+   * clearing earlier failures. Returns false when the account is locked right now.
+   */
+  async releaseReservation(userId: string, at: Date): Promise<boolean> {
+    const rows = await sequelize.query<{ id: string }>(
+      `UPDATE users SET failed_attempts = GREATEST(failed_attempts - 1, 0), updated_at = now()
+       WHERE id = :userId AND (locked_until IS NULL OR locked_until <= :at)
+       RETURNING id`,
+      { replacements: { userId, at }, type: QueryTypes.SELECT },
+    );
+    return rows.length === 1;
+  },
+
   createSession(s: NewSession, transaction: Transaction): Promise<Session> {
     return Session.create(s, { transaction });
   },

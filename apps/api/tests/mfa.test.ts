@@ -312,7 +312,9 @@ describe('mfa', () => {
 
     it('enroll routes need a session and csrf', async () => {
       const app = makeApp();
-      expect((await request(app).post('/api/v1/auth/mfa/enroll/start')).status).toBe(403);
+      const noCsrf = await request(app).post('/api/v1/auth/mfa/enroll/start');
+      expect(noCsrf.status).toBe(403);
+      expect(noCsrf.body.error.code).toBe('CSRF_INVALID');
       const noAuth = await request(app)
         .post('/api/v1/auth/mfa/enroll/start')
         .set('Cookie', 'cv_csrf=x')
@@ -403,10 +405,10 @@ describe('mfa', () => {
         (await verifyLogin(app, await mfa(), { code: await totp(secret, at + 30_000) })).status,
       ).toBe(200);
       expect(
-        (await verifyLogin(app, await mfa(), { code: await totp(secret, at - 90_000) })).status,
+        (await verifyLogin(app, await mfa(), { code: await totp(secret, at - 60_000) })).status,
       ).toBe(401);
       expect(
-        (await verifyLogin(app, await mfa(), { code: await totp(secret, at + 90_000) })).status,
+        (await verifyLogin(app, await mfa(), { code: await totp(secret, at + 60_000) })).status,
       ).toBe(401);
     });
 
@@ -440,6 +442,31 @@ describe('mfa', () => {
       expect(
         (await verifyLogin(app, again, { code: await totp(secret, c.now().getTime()) })).status,
       ).toBe(200);
+    });
+
+    it('wrong codes accumulate across password re-logins until the lock lands', async () => {
+      const app = makeApp();
+      const secret = generateSecret();
+      const user = await createUser('po@example.test', { roles: ['PAYROLL_OFFICER'], secret });
+      const bad = (await totp(secret)) === '000000' ? '111111' : '000000';
+      const step1 = async () => {
+        const res = await loginReq(app, 'po@example.test');
+        expect(res.body).toEqual({ mfaRequired: true });
+        return cookies(res).cv_mfa!.value;
+      };
+      const first = await step1();
+      for (let i = 0; i < 4; i++) {
+        expect((await verifyLogin(app, first, { code: bad })).status).toBe(401);
+      }
+      expect((await dbUser(user.id)).failed_attempts).toBe(4);
+      // Logging in with the password again must not reset the counter.
+      const second = await step1();
+      expect((await dbUser(user.id)).failed_attempts).toBe(4);
+      expect((await verifyLogin(app, second, { code: bad })).status).toBe(401);
+      expect((await dbUser(user.id)).locked_until).not.toBeNull();
+      const locked = await verifyLogin(app, second, { code: await totp(secret) });
+      expect(locked.status).toBe(423);
+      expect((await loginReq(app, 'po@example.test')).status).toBe(423);
     });
 
     it('parallel wrong codes are bounded by the same reservation', async () => {

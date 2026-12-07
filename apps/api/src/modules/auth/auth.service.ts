@@ -221,8 +221,10 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
       }
 
       if (user.mfaEnabled) {
-        // Password step passed; the session is created after the TOTP step (Task 8).
-        if (!(await repo.resetAttemptsUnlessLocked(user.id, at, null))) {
+        // Password step passed; the session is created after the TOTP step. Only give back this
+        // attempt's own reservation: resetting to 0 would let wrong TOTP guesses be interleaved
+        // with fresh password logins and never reach the lock. startSession does the full reset.
+        if (!(await repo.releaseReservation(user.id, at))) {
           await loginFailed(user.id, 'locked', meta);
           throw accountLocked();
         }
