@@ -71,6 +71,12 @@ export const routeRegistry: readonly RouteSpec[] = [
   { method: 'POST', path: '/api/v1/users/:id/sessions/revoke', permission: 'session:revoke_any' },
   { method: 'GET', path: '/api/v1/roles', permission: 'role:read' },
 
+  // Company profile and system settings.
+  { method: 'GET', path: '/api/v1/company', permission: 'company:read' },
+  { method: 'PUT', path: '/api/v1/company', permission: 'company:update' },
+  { method: 'GET', path: '/api/v1/settings', permission: 'settings:read' },
+  { method: 'PUT', path: '/api/v1/settings/:key', permission: 'settings:update' },
+
   // Audit.
   { method: 'GET', path: '/api/v1/audit-logs', permission: 'audit:read' },
 ];

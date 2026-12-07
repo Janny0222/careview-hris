@@ -7,7 +7,14 @@ export const testSequelize = createSequelize(process.env.DATABASE_URL_TEST_MIGRA
  * Tables populated by migrations. resetDb leaves them intact so later tests can rely on the
  * seeded roles and permissions without re-seeding.
  */
-const KEEP_TABLES = ['schema_migrations', 'roles', 'permissions', 'role_permissions'];
+const KEEP_TABLES = [
+  'schema_migrations',
+  'roles',
+  'permissions',
+  'role_permissions',
+  'companies',
+  'system_settings',
+];
 
 /** Truncates every public table except `schema_migrations` and the migration-seeded tables. */
 export async function resetDb(): Promise<void> {
