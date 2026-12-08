@@ -124,8 +124,12 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
     };
   }
 
+  /**
+   * Audits a failed login. The actor is always null (nobody is authenticated yet); the targeted
+   * user, when known, is the resource.
+   */
   async function loginFailed(
-    actorUserId: string | null,
+    targetUserId: string | null,
     reason: string,
     meta: RequestMeta,
   ): Promise<void> {
@@ -133,12 +137,30 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
     await audit.record({
       action: 'auth.login_failed',
       resourceType: 'user',
-      ...(actorUserId !== null && { resourceId: actorUserId }),
-      actorUserId,
+      ...(targetUserId !== null && { resourceId: targetUserId }),
+      actorUserId: null,
       actorIp: meta.ip,
       correlationId: meta.correlationId,
       after: { reason },
     });
+  }
+
+  /**
+   * Runs the work that follows `reserveAttempt`. Any error, whether a rejection or an unexpected
+   * failure, settles the reservation via `lockIfExhausted` before it propagates; otherwise five
+   * leaked reservations leave failed_attempts = 5 with locked_until NULL, which refuses every
+   * login forever. Success paths settle it themselves (startSession resets, or
+   * releaseReservation).
+   */
+  async function withReservation<T>(userId: string, at: Date, work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (err) {
+      await repo
+        .lockIfExhausted(userId, new Date(at.getTime() + LOCKOUT_MS))
+        .catch(() => undefined);
+      throw err;
+    }
   }
 
   /**
@@ -198,6 +220,8 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
     startSession,
     /** The injected clock, shared so the MFA service measures TOTP time the same way. */
     now,
+    /** Shared with the MFA service, whose verify step also reserves an attempt. */
+    withReservation,
 
     async login(email: string, password: string, meta: RequestMeta): Promise<LoginResult> {
       const at = now();
@@ -214,42 +238,46 @@ export function createAuthService(opts: AuthServiceOptions = {}) {
         await loginFailed(user.id, 'locked', meta);
         throw accountLocked();
       }
-      if (!(await verifyPassword(user.passwordHash, password))) {
-        await repo.lockIfExhausted(user.id, new Date(at.getTime() + LOCKOUT_MS));
-        await loginFailed(user.id, 'bad_password', meta);
-        throw invalidCredentials();
-      }
-      if (user.status !== 'ACTIVE') {
-        await loginFailed(user.id, 'disabled', meta);
-        throw invalidCredentials();
-      }
+      // From here every failure (bad password, disabled user, or an unexpected error) settles the
+      // reservation through lockIfExhausted in withReservation.
+      return withReservation(user.id, at, async (): Promise<LoginResult> => {
+        if (!(await verifyPassword(user.passwordHash, password))) {
+          await loginFailed(user.id, 'bad_password', meta);
+          throw invalidCredentials();
+        }
+        if (user.status !== 'ACTIVE') {
+          await loginFailed(user.id, 'disabled', meta);
+          throw invalidCredentials();
+        }
 
-      if (user.mfaEnabled) {
-        // Password step passed; the session is created after the TOTP step. Only give back this
-        // attempt's own reservation: resetting to 0 would let wrong TOTP guesses be interleaved
-        // with fresh password logins and never reach the lock. startSession does the full reset.
-        if (!(await repo.releaseReservation(user.id, at))) {
-          await loginFailed(user.id, 'locked', meta);
-          throw accountLocked();
-        }
-        return { kind: 'mfa_required', mfaPendingToken: await signMfaPendingToken(user.id) };
-      }
-      const roles = await repo.roleCodes(user.id);
-      const start = async (scope: SessionScope): Promise<IssuedSession> => {
-        try {
-          return await startSession(user.id, roles, scope, meta);
-        } catch (err) {
-          if (err instanceof AppError && err.code === 'ACCOUNT_LOCKED') {
+        if (user.mfaEnabled) {
+          // Password step passed; the session is created after the TOTP step. Only give back
+          // this attempt's own reservation: resetting to 0 would let wrong TOTP guesses be
+          // interleaved with fresh password logins and never reach the lock. startSession does
+          // the full reset.
+          if (!(await repo.releaseReservation(user.id, at))) {
             await loginFailed(user.id, 'locked', meta);
+            throw accountLocked();
           }
-          throw err;
+          return { kind: 'mfa_required', mfaPendingToken: await signMfaPendingToken(user.id) };
         }
-      };
-      if (requiresMfa(roles)) {
-        return { kind: 'mfa_enrollment_required', session: await start('MFA_ENROLL') };
-      }
-      const session = await start('FULL');
-      return { kind: 'session', me: await buildMe(user), session };
+        const roles = await repo.roleCodes(user.id);
+        const start = async (scope: SessionScope): Promise<IssuedSession> => {
+          try {
+            return await startSession(user.id, roles, scope, meta);
+          } catch (err) {
+            if (err instanceof AppError && err.code === 'ACCOUNT_LOCKED') {
+              await loginFailed(user.id, 'locked', meta);
+            }
+            throw err;
+          }
+        };
+        if (requiresMfa(roles)) {
+          return { kind: 'mfa_enrollment_required', session: await start('MFA_ENROLL') };
+        }
+        const session = await start('FULL');
+        return { kind: 'session', me: await buildMe(user), session };
+      });
     },
 
     /** Rotates the refresh token (rotation algorithm from the Task 7 brief). */

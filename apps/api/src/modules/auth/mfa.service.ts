@@ -11,12 +11,7 @@ import { auditService, type AuditService } from '../audit/index.ts';
 import { User } from '../users/users.models.ts';
 import { RecoveryCode } from './auth.models.ts';
 import { authRepository, type AuthRepository } from './auth.repository.ts';
-import {
-  LOCKOUT_MS,
-  type AuthService,
-  type IssuedSession,
-  type RequestMeta,
-} from './auth.service.ts';
+import { type AuthService, type IssuedSession, type RequestMeta } from './auth.service.ts';
 import { hashPassword, verifyPassword } from './password.ts';
 import { verifyMfaPendingToken } from './tokens.ts';
 
@@ -86,7 +81,8 @@ export function createMfaService(opts: MfaServiceOptions) {
       action: 'auth.login_failed',
       resourceType: 'user',
       resourceId: userId,
-      actorUserId: userId,
+      // Not authenticated yet: the targeted user is the resource, not the actor.
+      actorUserId: null,
       actorIp: meta.ip,
       correlationId: meta.correlationId,
       after: { reason },
@@ -205,37 +201,40 @@ export function createMfaService(opts: MfaServiceOptions) {
         throw accountLocked();
       }
 
-      const recoveryId =
-        'code' in input ? null : await findRecoveryCode(userId, input.recoveryCode);
-      const valid = 'code' in input ? await checkTotp(secret, input.code) : recoveryId !== null;
-      const reject = async (): Promise<never> => {
-        await repo.lockIfExhausted(userId, new Date(at.getTime() + LOCKOUT_MS));
-        await failed(userId, 'bad_mfa', meta);
-        throw mfaInvalid();
-      };
-      if (!valid) return reject();
+      // From here every failure (a wrong code, or an unexpected error in decrypt, checkTotp or
+      // startSession) settles the reservation through lockIfExhausted in withReservation.
+      return auth.withReservation(userId, at, async () => {
+        const recoveryId =
+          'code' in input ? null : await findRecoveryCode(userId, input.recoveryCode);
+        const valid = 'code' in input ? await checkTotp(secret, input.code) : recoveryId !== null;
+        const reject = async (): Promise<never> => {
+          await failed(userId, 'bad_mfa', meta);
+          throw mfaInvalid();
+        };
+        if (!valid) return reject();
 
-      const roles = await repo.roleCodes(userId);
-      const consumeRecovery = async (transaction: Transaction): Promise<void> => {
-        if (recoveryId === null) return;
-        // Single use: only the request that flips used_at wins a parallel race.
-        const [count] = await RecoveryCode.update(
-          { usedAt: at },
-          { where: { id: recoveryId, usedAt: null }, transaction },
-        );
-        if (count !== 1) throw mfaInvalid();
-      };
-      let session: IssuedSession;
-      try {
-        session = await auth.startSession(userId, roles, 'FULL', meta, consumeRecovery);
-      } catch (err) {
-        if (err instanceof AppError && err.code === 'MFA_INVALID') return reject();
-        if (err instanceof AppError && err.code === 'ACCOUNT_LOCKED') {
-          await failed(userId, 'locked', meta);
+        const roles = await repo.roleCodes(userId);
+        const consumeRecovery = async (transaction: Transaction): Promise<void> => {
+          if (recoveryId === null) return;
+          // Single use: only the request that flips used_at wins a parallel race.
+          const [count] = await RecoveryCode.update(
+            { usedAt: at },
+            { where: { id: recoveryId, usedAt: null }, transaction },
+          );
+          if (count !== 1) throw mfaInvalid();
+        };
+        let session: IssuedSession;
+        try {
+          session = await auth.startSession(userId, roles, 'FULL', meta, consumeRecovery);
+        } catch (err) {
+          if (err instanceof AppError && err.code === 'MFA_INVALID') return reject();
+          if (err instanceof AppError && err.code === 'ACCOUNT_LOCKED') {
+            await failed(userId, 'locked', meta);
+          }
+          throw err;
         }
-        throw err;
-      }
-      return { me: await auth.me(userId), session };
+        return { me: await auth.me(userId), session };
+      });
     },
 
     /**

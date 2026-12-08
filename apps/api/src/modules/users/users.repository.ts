@@ -148,7 +148,10 @@ export const usersRepository = {
     transaction: Transaction,
   ): Promise<void> {
     await sequelize.query(
+      // Enabling also clears any lockout state: this is the admin unlock.
       `UPDATE users SET status = :status, version = version + 1, updated_by = :updatedBy,
+         failed_attempts = CASE WHEN :status = 'ACTIVE' THEN 0 ELSE failed_attempts END,
+         locked_until = CASE WHEN :status = 'ACTIVE' THEN NULL ELSE locked_until END,
          updated_at = now() WHERE id = :id`,
       { replacements: { id, status, updatedBy }, transaction },
     );
@@ -162,7 +165,7 @@ export const usersRepository = {
     );
   },
 
-  /** Sets the first password and marks the account activated. */
+  /** Sets the first password, marks the account activated and clears any lockout state. */
   async activate(
     id: string,
     passwordHash: string,
@@ -171,7 +174,7 @@ export const usersRepository = {
   ): Promise<void> {
     await sequelize.query(
       `UPDATE users SET password_hash = :passwordHash, activated_at = :at, version = version + 1,
-         updated_at = now()
+         failed_attempts = 0, locked_until = NULL, updated_at = now()
        WHERE id = :id`,
       { replacements: { id, passwordHash, at }, transaction },
     );

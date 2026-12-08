@@ -173,7 +173,8 @@ describe('auth', () => {
       expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
       const rows = await auditRows('auth.login_failed');
       expect(rows).toHaveLength(1);
-      expect(rows[0]?.actor_user_id).toBe(user.id);
+      expect(rows[0]?.actor_user_id).toBeNull();
+      expect(rows[0]?.resource_id).toBe(user.id);
       expect(JSON.stringify(rows)).not.toContain('nope');
       expect(cookies(res).cv_at).toBeUndefined();
     });
