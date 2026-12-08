@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# SPA served by nginx; /api, /healthz and /readyz are proxied to the api service.
+# SPA served by nginx over TLS; /api, /healthz and /readyz are proxied to the api service.
 # Build from the repo root: docker build -f infrastructure/docker/web.Dockerfile .
 
 FROM node:24-alpine AS build
@@ -20,4 +20,5 @@ RUN pnpm --filter @careview/web build
 FROM nginx:1.30-alpine AS runtime
 COPY infrastructure/docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
-EXPOSE 80
+# 443: the app over TLS (certs mounted at /etc/nginx/certs). 80: /healthz and a redirect.
+EXPOSE 80 443

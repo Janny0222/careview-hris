@@ -70,7 +70,7 @@ The scratch container and network are always removed.
 
    ```sh
    docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps api node dist/audit-verify.js
-   curl -s http://localhost:8080/readyz     # {"status":"ok"}
+   curl -sk https://localhost:8443/readyz   # {"status":"ok"} (-k only for a self-signed cert)
    ```
 
 5. Record the restore in the ops log (which file, why, who, verifier output).
@@ -109,25 +109,52 @@ shown once in the UI for HR to share, until email delivery arrives (Phase 9).
 
 ## TLS and proxies
 
-The shipped configuration assumes the **web (nginx) container is the edge**: clients connect
-to it directly and TLS terminates there.
+The shipped configuration makes the **web (nginx) container the edge**: clients connect to it
+directly and TLS terminates there. The session cookies are `Secure`, so the app only works
+over HTTPS in production.
 
+- nginx (`infrastructure/docker/nginx.conf`) listens on:
+  - **443**: the app, over TLS 1.2/1.3 with Mozilla "intermediate" ciphers. Every response
+    carries `Strict-Transport-Security: max-age=31536000; includeSubDomains`.
+  - **80**: `/healthz` only (for probes and the container healthcheck); everything else gets
+    a `301` to `https://$host$request_uri`.
+- Compose publishes `${WEB_HTTPS_PORT:-8443}:443` and `${WEB_PORT:-8080}:80`. In production
+  set `WEB_HTTPS_PORT=443` and `WEB_PORT=80`: the redirect has no port in it, so it only lands
+  correctly when HTTPS is on 443.
+- Certificates: put `fullchain.pem` (certificate plus intermediates) and `privkey.pem` in
+  `CERTS_DIR` (default `infrastructure/certs/`, gitignored). Compose mounts it read-only at
+  `/etc/nginx/certs`; nginx does not start without both files. To renew, replace the files
+  and run `docker compose -f infrastructure/compose/docker-compose.prod.yml exec web nginx -s reload`.
+  Keep `privkey.pem` readable only by the deploy user (`chmod 600`).
+- `PUBLIC_BASE_URL` and `CORS_ORIGIN` in `.env.production.app` must be the `https://` origin.
 - The api runs with `TRUST_PROXY=1` (set in `docker-compose.prod.yml`). It trusts exactly one
   hop, nginx, and takes the client IP from the last `X-Forwarded-For` entry, the one nginx
   appended from `$remote_addr`. This IP feeds the login rate limiter and the audit `actor_ip`.
-- nginx sends HSTS only when `$scheme` is `https` (the `map $scheme $hsts_header` in
-  `infrastructure/docker/nginx.conf`) and forwards `X-Forwarded-Proto $scheme`.
+  nginx forwards `X-Forwarded-Proto $scheme` (always `https` for app traffic).
 
-If TLS terminates at an **upstream proxy or load balancer** in front of nginx, change these
-settings together, or every client will look like the proxy and HSTS will never be sent:
+Local check with a throwaway self-signed certificate (never commit it):
 
-1. api: set `TRUST_PROXY=2` (the upstream proxy plus nginx). Better, list the exact proxy
+```sh
+mkdir -p /tmp/cv-certs && docker run --rm -v /tmp/cv-certs:/out alpine:3.22 sh -c \
+  'apk add -q openssl && openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost \
+   -addext subjectAltName=DNS:localhost -keyout /out/privkey.pem -out /out/fullchain.pem'
+CERTS_DIR=/tmp/cv-certs docker compose -f infrastructure/compose/docker-compose.prod.yml up -d --build --wait
+curl -k https://localhost:8443/healthz     # {"status":"ok"}
+curl -I http://localhost:8080/             # 301 Moved Permanently, Location: https://localhost/
+```
+
+**Alternative: TLS terminates upstream.** If a load balancer or proxy in front of nginx
+terminates TLS, change these settings together, or every client will look like the proxy:
+
+1. Preferably have the upstream proxy re-encrypt to nginx's 443 (any certificate it trusts);
+   then nginx needs no change. If it must speak plain HTTP to nginx, replace the port-80
+   server's `return 301` with the app locations from the 443 server, and set
+   `proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;` there.
+2. api: set `TRUST_PROXY=2` (the upstream proxy plus nginx). Better, list the exact proxy
    addresses: `TRUST_PROXY=<lb-ip-or-cidr>, <docker-subnet-cidr>`. `true` is rejected.
-2. nginx: key HSTS on the forwarded scheme by replacing `map $scheme $hsts_header` with
-   `map $http_x_forwarded_proto $hsts_header`. Pass the original scheme through with
-   `proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;`.
-3. Make sure the upstream proxy overwrites any client-supplied `X-Forwarded-For` and
-   `X-Forwarded-Proto` rather than appending to them unchecked. Do not publish the web port
+3. Send HSTS from the upstream proxy (nginx's own header only goes out on its 443).
+4. Make sure the upstream proxy overwrites any client-supplied `X-Forwarded-For` and
+   `X-Forwarded-Proto` rather than appending to them unchecked. Do not publish the web ports
    anywhere except to that proxy.
 
 ## Recorded timings
