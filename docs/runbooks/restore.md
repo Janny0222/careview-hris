@@ -78,6 +78,35 @@ The scratch container and network are always removed.
 Note: restoring rolls back everything after the backup, including audit entries. The
 `backup.log` line for the file tells you the audit head at that point.
 
+## Bootstrap the first Super Admin
+
+A fresh production database has no users, and `POST /users` needs a logged-in Super Admin. The
+`create-admin` CLI creates one on the migrator connection. Run it in the prod stack (after
+`up`, so migrations have run):
+
+```sh
+docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps migrate \
+  node dist/create-admin.js --email hr.lead@example.com
+```
+
+The `migrate` service is used because it is the only one given `.env.production.migrate` (the
+migrator URL); `--no-deps` keeps compose from re-running migrations first. In dev:
+`pnpm --filter @careview/api create-admin --email you@example.test`.
+
+- It creates an ACTIVE but not yet activated `SUPER_ADMIN` (no usable password) and a 72 h
+  activation token, and audits `user.created` with no actor and reason `bootstrap`.
+- It prints the one-time activation link to stdout **once**. The link's origin is
+  `PUBLIC_BASE_URL` (required in production; set it in `.env.production.app`). The token is in
+  the URL fragment (`/activate#token=...`), so it never reaches nginx access logs or a Referer
+  header.
+- It refuses (exit 1, nothing created) if the email already exists.
+- Open the link, set a password, sign in and enrol MFA (mandatory for Super Admins). Then create
+  a second Super Admin from the Users page: at least two active ones are required before either
+  can be disabled or demoted.
+
+Every user HR creates works the same way: `POST /users` returns the one-time `activationLink`,
+shown once in the UI for HR to share, until email delivery arrives (Phase 9).
+
 ## TLS and proxies
 
 The shipped configuration assumes the **web (nginx) container is the edge**: clients connect

@@ -34,6 +34,7 @@ function mockUsersApi() {
       return HttpResponse.json(
         {
           user: { ...existing, id: 'new', email: 'new.hire@example.test', roles: ['EMPLOYEE'] },
+          activationLink: 'https://hris.example.com/activate#token=tok_123',
           activationToken: 'tok_123',
         },
         { status: 201 },
@@ -57,7 +58,7 @@ async function renderUsers() {
 }
 
 describe('UsersPage', () => {
-  it('creates a user and shows the activation link once, marked non-production', async () => {
+  it('creates a user and shows the one-time activation link from the API', async () => {
     const calls = mockUsersApi();
     await renderUsers();
     const user = userEvent.setup();
@@ -67,9 +68,11 @@ describe('UsersPage', () => {
     await user.type(within(dialog).getByLabelText('Email'), 'New.Hire@Example.test');
     await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
 
-    expect(await within(dialog).findByText(/Non-production only/)).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText(/Share this one-time link with the user/),
+    ).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Activation link')).toHaveValue(
-      'http://localhost:5173/activate?token=tok_123',
+      'https://hris.example.com/activate#token=tok_123',
     );
     expect(calls.create).toEqual({ email: 'new.hire@example.test', roles: ['EMPLOYEE'] });
   });

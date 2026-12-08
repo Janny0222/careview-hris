@@ -8,6 +8,7 @@ export default defineConfig({
     worker: 'src/worker.ts',
     'migrate-cli': 'src/db/migrate-cli.ts',
     'audit-verify': 'src/modules/audit/verify-cli.ts',
+    'create-admin': 'src/cli/create-admin.ts',
   },
   outDir: 'dist',
   format: ['esm'],

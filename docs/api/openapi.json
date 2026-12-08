@@ -818,7 +818,7 @@
         }
       },
       "post": {
-        "summary": "Create a user and issue an activation token",
+        "summary": "Create a user; returns the one-time activation link (shown once)",
         "tags": [
           "users"
         ],

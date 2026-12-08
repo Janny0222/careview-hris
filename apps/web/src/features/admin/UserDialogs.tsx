@@ -64,10 +64,6 @@ const createSchema = z.object({
 });
 type CreateValues = z.infer<typeof createSchema>;
 
-function activationLink(token: string): string {
-  return `${window.location.origin}/activate?token=${encodeURIComponent(token)}`;
-}
-
 export function CreateUserDialog({
   open,
   onOpenChange,
@@ -76,7 +72,7 @@ export function CreateUserDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const create = useCreateUser();
-  const [created, setCreated] = useState<{ email: string; link: string | null } | null>(null);
+  const [created, setCreated] = useState<{ email: string; link: string } | null>(null);
   const form = useForm<CreateValues>({
     resolver: zodResolver(createSchema),
     defaultValues: { email: '', roles: ['EMPLOYEE'] },
@@ -97,10 +93,7 @@ export function CreateUserDialog({
         email: values.email.trim().toLowerCase(),
         roles: values.roles,
       });
-      setCreated({
-        email: result.user.email,
-        link: result.activationToken ? activationLink(result.activationToken) : null,
-      });
+      setCreated({ email: result.user.email, link: result.activationLink });
     } catch {
       // Shown from create.error below.
     }
@@ -117,35 +110,36 @@ export function CreateUserDialog({
                 {created.email} can sign in after setting a password.
               </DialogDescription>
             </DialogHeader>
-            {created.link ? (
-              <div className="grid gap-2">
-                <p className="flex items-start gap-2 rounded-sm bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
-                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none" />
-                  Non-production only. In production the activation link is emailed and never
-                  shown. This link is shown once.
-                </p>
-                <label htmlFor="activation-link" className="text-sm font-medium">
-                  Activation link
-                </label>
-                <div className="flex gap-2">
-                  <Input id="activation-link" readOnly value={created.link} className="mono text-xs" />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      void navigator.clipboard
-                        .writeText(created.link ?? '')
-                        .then(() => toast.success('Activation link copied'))
-                        .catch(() => toast.error('Could not copy. Select the link and copy it.'));
-                    }}
-                  >
-                    <Copy aria-hidden="true" /> Copy
-                  </Button>
-                </div>
+            <div className="grid gap-2">
+              <p className="flex items-start gap-2 rounded-sm bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
+                <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 flex-none" />
+                Share this one-time link with the user. It expires in 72 hours and won&apos;t be
+                shown again.
+              </p>
+              <label htmlFor="activation-link" className="text-sm font-medium">
+                Activation link
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="activation-link"
+                  readOnly
+                  value={created.link}
+                  className="mono text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    void navigator.clipboard
+                      .writeText(created.link)
+                      .then(() => toast.success('Activation link copied'))
+                      .catch(() => toast.error('Could not copy. Select the link and copy it.'));
+                  }}
+                >
+                  <Copy aria-hidden="true" /> Copy
+                </Button>
               </div>
-            ) : (
-              <p className="text-text-muted">The activation link will be sent by email.</p>
-            )}
+            </div>
             <DialogFooter>
               <Button type="button" onClick={() => close(false)}>
                 Done

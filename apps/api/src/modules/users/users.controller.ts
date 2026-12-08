@@ -44,9 +44,13 @@ export function usersController(users: UsersService, rbac: RbacService) {
 
   const create: RequestHandler = async (req, res) => {
     const input = parseOrThrow(createUserSchema, req.body);
-    const { user, activationToken } = await users.create(actorId(req), input, meta(req));
-    // Production activation goes by email (Phase 9); the token is never returned there.
-    res.status(201).json(users.exposesActivationToken() ? { user, activationToken } : { user });
+    const { user, activationLink, activationToken } = await users.create(
+      actorId(req),
+      input,
+      meta(req),
+    );
+    // Every environment: HR shares the one-time link (shown once) until email lands in Phase 9.
+    res.status(201).json({ user, activationLink, activationToken });
   };
 
   const update: RequestHandler = async (req, res) => {

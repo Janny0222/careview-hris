@@ -490,9 +490,9 @@ describe('user administration', () => {
     expect((await act('not-a-real-token')).body.error.code).toBe('INVALID_TOKEN');
   });
 
-  it('in production the activation token is not returned', async () => {
+  it('returns the one-time activation link in every environment, token in the fragment', async () => {
     const app = createApp({
-      usersService: createUsersService({ exposeActivationToken: false }),
+      usersService: createUsersService({ publicBaseUrl: 'https://hris.example.com/' }),
     });
     const sa = await actorWith(['SUPER_ADMIN']);
     const res = await call(app, sa, 'POST', '/api/v1/users', {
@@ -500,7 +500,14 @@ describe('user administration', () => {
       roles: ['EMPLOYEE'],
     });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body)).toEqual(['user']);
+    const token = res.body.activationToken as string;
+    expect(res.body.activationLink).toBe(`https://hris.example.com/activate#token=${token}`);
+    // The link works: activating with its fragment token succeeds.
+    const fromLink = new URLSearchParams(new URL(res.body.activationLink as string).hash.slice(1));
+    const act = await request(app)
+      .post('/api/v1/auth/activate')
+      .send({ token: fromLink.get('token'), password: 'a-long-password-1' });
+    expect(act.status).toBe(204);
   });
 
   it('POST /users: duplicate email (any case) is 409 CONFLICT; bad bodies are 400', async () => {

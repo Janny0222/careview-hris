@@ -1,6 +1,7 @@
 export { activationRoutes, rolesRoutes, usersRoutes } from './users.routes.ts';
 export {
   ACTIVATION_TTL_MS,
+  activationLink,
   createUsersService,
   toUserDto,
   usersService,

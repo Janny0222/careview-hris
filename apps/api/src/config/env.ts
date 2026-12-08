@@ -35,6 +35,8 @@ const trustProxy = z
     return z.NEVER;
   });
 
+export const DEV_PUBLIC_BASE_URL = 'http://localhost:5173';
+
 const schema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -57,6 +59,11 @@ const schema = z
     ARGON2_TIME_COST: z.coerce.number().int().positive().default(2),
     ARGON2_PARALLELISM: z.coerce.number().int().positive().default(1),
     TRUST_PROXY: trustProxy,
+    /**
+     * Public origin of the web app, used to build one-time activation links. Required in
+     * production; defaults to the Vite dev origin elsewhere.
+     */
+    PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
   })
   .refine((e) => !(e.NODE_ENV === 'production' && e.DEMO_PASSWORD !== undefined), {
     message: 'DEMO_PASSWORD must not be set when NODE_ENV=production',
@@ -65,7 +72,15 @@ const schema = z
   .refine((e) => e.NODE_ENV !== 'test' || e.DATABASE_URL_TEST !== undefined, {
     message: 'DATABASE_URL_TEST is required when NODE_ENV=test',
     path: ['DATABASE_URL_TEST'],
-  });
+  })
+  .refine((e) => e.NODE_ENV !== 'production' || e.PUBLIC_BASE_URL !== undefined, {
+    message: 'PUBLIC_BASE_URL is required when NODE_ENV=production',
+    path: ['PUBLIC_BASE_URL'],
+  })
+  .transform((e) => ({
+    ...e,
+    PUBLIC_BASE_URL: (e.PUBLIC_BASE_URL ?? DEV_PUBLIC_BASE_URL).replace(/\/+$/, ''),
+  }));
 
 export type Env = Readonly<z.infer<typeof schema>>;
 

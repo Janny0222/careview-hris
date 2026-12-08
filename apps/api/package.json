@@ -12,7 +12,8 @@
     "audit:verify": "tsx --env-file-if-exists=.env src/modules/audit/verify-cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "db:seed:demo": "tsx --env-file-if-exists=.env src/db/seeders/demo.ts"
+    "db:seed:demo": "tsx --env-file-if-exists=.env src/db/seeders/demo.ts",
+    "create-admin": "tsx --env-file-if-exists=.env src/cli/create-admin.ts"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.1.0",

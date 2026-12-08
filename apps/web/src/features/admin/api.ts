@@ -105,7 +105,7 @@ export function useCreateUser() {
   const invalidate = useInvalidateUsers();
   return useMutation({
     mutationFn: async (input: { email: string; roles: RoleCode[] }) =>
-      (await http.post<{ user: UserDto; activationToken?: string }>('/users', input)).data,
+      (await http.post<{ user: UserDto; activationLink: string }>('/users', input)).data,
     onSuccess: invalidate,
   });
 }

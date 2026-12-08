@@ -87,7 +87,13 @@ describe('api docs endpoints', () => {
   });
 
   it('returns 404 for the docs routes in production mode', async () => {
-    const app = createApp({ env: parseEnv({ ...process.env, NODE_ENV: 'production' }) });
+    const app = createApp({
+      env: parseEnv({
+        ...process.env,
+        NODE_ENV: 'production',
+        PUBLIC_BASE_URL: 'https://hris.example.com',
+      }),
+    });
     for (const path of ['/api/docs', '/api/docs/openapi.json', '/api/docs/init.js']) {
       const res = await request(app).get(path);
       expect(res.status, path).toBe(404);

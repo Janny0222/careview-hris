@@ -43,10 +43,23 @@ describe('parseEnv', () => {
       Object.entries(base).filter(([k]) => !k.startsWith('DATABASE_URL_')),
     );
     expect(Object.keys(appOnly)).not.toContain('DATABASE_URL_MIGRATOR');
-    const env = parseEnv({ ...appOnly, NODE_ENV: 'production' });
+    const env = parseEnv({
+      ...appOnly,
+      NODE_ENV: 'production',
+      PUBLIC_BASE_URL: 'https://hris.example.com',
+    });
     expect(env.DATABASE_URL_MIGRATOR).toBeUndefined();
     expect(env.DATABASE_URL_TEST).toBeUndefined();
     expect(() => requireEnv(env, 'DATABASE_URL_MIGRATOR')).toThrow(/DATABASE_URL_MIGRATOR/);
+  });
+
+  it('PUBLIC_BASE_URL is required in production and defaults to the dev origin elsewhere', () => {
+    expect(parseEnv(base).PUBLIC_BASE_URL).toBe('http://localhost:5173');
+    expect(
+      parseEnv({ ...base, PUBLIC_BASE_URL: 'https://hris.example.com/' }).PUBLIC_BASE_URL,
+    ).toBe('https://hris.example.com');
+    expect(() => parseEnv({ ...base, PUBLIC_BASE_URL: 'ftp://x.example' })).toThrow();
+    expect(() => parseEnv({ ...base, NODE_ENV: 'production' })).toThrow(/PUBLIC_BASE_URL/);
   });
 
   it('requires DATABASE_URL_TEST when NODE_ENV=test', () => {

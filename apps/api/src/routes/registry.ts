@@ -158,7 +158,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     path: '/api/v1/users',
     permission: 'user:create',
     docs: {
-      summary: 'Create a user and issue an activation token',
+      summary: 'Create a user; returns the one-time activation link (shown once)',
       body: createUserSchema,
       status: 201,
     },

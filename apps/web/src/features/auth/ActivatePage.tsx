@@ -2,7 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { CheckCircle2 } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { z } from 'zod';
 import { AuthLayout, FormAlert } from '@/components/app/common';
 import { Button } from '@/components/ui/button';
@@ -35,8 +35,10 @@ const activateFormSchema = z
 type ActivateForm = z.infer<typeof activateFormSchema>;
 
 export function ActivatePage() {
-  const [searchParams] = useSearchParams();
-  const token = searchParams.get('token') ?? '';
+  // The token is in the URL fragment (/activate#token=...), so it never reaches server access
+  // logs or a Referer header.
+  const { hash } = useLocation();
+  const token = new URLSearchParams(hash.replace(/^#/, '')).get('token') ?? '';
   const [done, setDone] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const form = useForm<ActivateForm>({

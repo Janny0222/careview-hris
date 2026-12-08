@@ -20,6 +20,14 @@ import { usersRepository, type UserRow, type UsersRepository } from './users.rep
 
 export const ACTIVATION_TTL_MS = 72 * 60 * 60 * 1000;
 
+/**
+ * The one-time activation link. The token is in the URL fragment, so it never reaches server
+ * access logs or a Referer header; the web ActivatePage reads it from location.hash.
+ */
+export function activationLink(baseUrl: string, token: string): string {
+  return `${baseUrl.replace(/\/+$/, '')}/activate#token=${encodeURIComponent(token)}`;
+}
+
 export interface UserDto {
   id: string;
   email: string;
@@ -49,8 +57,8 @@ export interface UsersServiceOptions {
   audit?: AuditService;
   rbac?: RbacService;
   repo?: UsersRepository;
-  /** Return the activation token from create. Defaults to NODE_ENV !== 'production'. */
-  exposeActivationToken?: boolean;
+  /** Public web origin for activation links. Defaults to env.PUBLIC_BASE_URL. */
+  publicBaseUrl?: string;
 }
 
 const notFound = () => new AppError(404, 'NOT_FOUND', 'User not found');
@@ -71,7 +79,7 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
   const audit = opts.audit ?? auditService;
   const rbac = opts.rbac ?? rbacService;
   const repo = opts.repo ?? usersRepository;
-  const exposeActivationToken = opts.exposeActivationToken ?? env.NODE_ENV !== 'production';
+  const publicBaseUrl = opts.publicBaseUrl ?? env.PUBLIC_BASE_URL;
 
   async function load(id: string): Promise<UserDto> {
     const row = await repo.findById(id);
@@ -141,13 +149,14 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
 
     /**
      * Creates an ACTIVE user who cannot log in until activation (the password hash is of a random
-     * value nobody knows). Returns the one-time activation token, which is stored only hashed.
+     * value nobody knows). Returns the one-time activation token and link (in every environment:
+     * HR shares the link, shown once). The token is stored only hashed.
      */
     async create(
       actorId: string,
       input: CreateUserInput,
       meta: RequestMeta,
-    ): Promise<{ user: UserDto; activationToken: string }> {
+    ): Promise<{ user: UserDto; activationToken: string; activationLink: string }> {
       const activationToken = randomToken();
       const roles = [...new Set(input.roles)].sort();
       const id = await sequelize
@@ -191,7 +200,11 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
           return userId;
         })
         .catch(conflictOnUnique);
-      return { user: await load(id), activationToken };
+      return {
+        user: await load(id),
+        activationToken,
+        activationLink: activationLink(publicBaseUrl, activationToken),
+      };
     },
 
     async update(
@@ -294,9 +307,6 @@ export function createUsersService(opts: UsersServiceOptions = {}) {
         );
       });
     },
-
-    /** Whether the activation token should be returned to the caller (never in production). */
-    exposesActivationToken: () => exposeActivationToken,
   };
 }
 
