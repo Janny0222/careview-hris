@@ -1,7 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll } from 'vitest';
 import { server } from './server';
+
+// The root `pnpm test` runs the api and web projects side by side; under that CPU load a lazy
+// route's first transform can take longer than the default 1 s that findBy*/waitFor wait.
+configure({ asyncUtilTimeout: 5000 });
 
 // jsdom has no matchMedia. Report reduced motion (so Motion renders final states at once, which
 // also exercises the reduced-motion path) and a light colour scheme.

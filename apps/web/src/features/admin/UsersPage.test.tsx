@@ -69,11 +69,7 @@ describe('UsersPage', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Create user' }));
 
     expect(
-      await within(dialog).findByText(
-        /Share this one-time link with the user/,
-        {},
-        { timeout: 5000 },
-      ),
+      await within(dialog).findByText(/Share this one-time link with the user/),
     ).toBeInTheDocument();
     expect(within(dialog).getByLabelText('Activation link')).toHaveValue(
       'https://hris.example.com/activate#token=tok_123',
