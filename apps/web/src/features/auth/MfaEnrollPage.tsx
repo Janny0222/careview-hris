@@ -9,13 +9,7 @@ import { OtpField } from '@/components/app/OtpField';
 import { Button } from '@/components/ui/button';
 import { landingPath } from '@/lib/nav';
 import { toApiError } from '@/services/http';
-import {
-  confirmMfaEnrollment,
-  fetchMe,
-  meQueryKey,
-  safeNextPath,
-  startMfaEnrollment,
-} from './api';
+import { confirmMfaEnrollment, fetchMe, meQueryKey, safeNextPath, startMfaEnrollment } from './api';
 
 const RECOVERY_FILE = 'careview-recovery-codes.txt';
 
@@ -25,7 +19,8 @@ function downloadText(filename: string, text: string) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  // Revoking synchronously can cancel the download in some browsers; let it start first.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Splits a base32 secret into groups of four so it is easier to type. */
@@ -85,7 +80,11 @@ export function MfaEnrollPage() {
   async function finish() {
     setSubmitting(true);
     try {
-      const me = await queryClient.fetchQuery({ queryKey: meQueryKey, queryFn: fetchMe, staleTime: 0 });
+      const me = await queryClient.fetchQuery({
+        queryKey: meQueryKey,
+        queryFn: fetchMe,
+        staleTime: 0,
+      });
       navigate(me ? (next ?? landingPath(me)) : '/login', { replace: true });
     } catch (err) {
       setError(toApiError(err).message);
@@ -128,7 +127,11 @@ export function MfaEnrollPage() {
             >
               <Copy aria-hidden="true" /> Copy
             </Button>
-            <Button type="button" variant="outline" onClick={() => downloadText(RECOVERY_FILE, text)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => downloadText(RECOVERY_FILE, text)}
+            >
               <Download aria-hidden="true" /> Download .txt
             </Button>
           </div>
@@ -142,7 +145,12 @@ export function MfaEnrollPage() {
             I saved these recovery codes somewhere safe.
           </label>
           {error ? <FormAlert>{error}</FormAlert> : null}
-          <Button type="button" size="lg" disabled={!saved || submitting} onClick={() => void finish()}>
+          <Button
+            type="button"
+            size="lg"
+            disabled={!saved || submitting}
+            onClick={() => void finish()}
+          >
             Continue
           </Button>
         </div>
@@ -170,7 +178,10 @@ export function MfaEnrollPage() {
                 ? 'Two-step verification is already set up for this account.'
                 : message}
           </FormAlert>
-          <Link to={status === 401 ? '/login' : '/'} className="font-medium text-link underline-offset-4 hover:underline">
+          <Link
+            to={status === 401 ? '/login' : '/'}
+            className="font-medium text-link underline-offset-4 hover:underline"
+          >
             {status === 401 ? 'Back to sign in' : 'Continue'}
           </Link>
         </div>
@@ -197,7 +208,9 @@ export function MfaEnrollPage() {
           </div>
           <div className="text-center">
             <p className="text-[13px] text-text-muted">Can't scan? Enter this key instead:</p>
-            <p className="mono mt-1 text-[13px] break-all select-all">{groupSecret(secretBase32)}</p>
+            <p className="mono mt-1 text-[13px] break-all select-all">
+              {groupSecret(secretBase32)}
+            </p>
             <span className="sr-only">{secretBase32}</span>
           </div>
         </div>

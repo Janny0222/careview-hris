@@ -57,10 +57,13 @@ export function UsersPage() {
 
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<'' | UserDto['status']>('');
-  const [page, setPage] = useState(1);
   const q = useDebounced(search.trim(), 300);
-
-  useEffect(() => setPage(1), [q, status]);
+  // The page belongs to one filter combination: a new search or status starts again at page 1
+  // (derived during render, not reset in an effect).
+  const filterKey = `${q}|${status}`;
+  const [paging, setPaging] = useState({ filterKey, page: 1 });
+  const page = paging.filterKey === filterKey ? paging.page : 1;
+  const setPage = (next: number) => setPaging({ filterKey, page: next });
 
   const query: UsersQuery = {
     page,
@@ -159,7 +162,9 @@ export function UsersPage() {
                   <TableCell>
                     <StatusBadge status={user.status} />
                   </TableCell>
-                  <TableCell className="text-text-muted">{user.mfaEnabled ? 'On' : 'Off'}</TableCell>
+                  <TableCell className="text-text-muted">
+                    {user.mfaEnabled ? 'On' : 'Off'}
+                  </TableCell>
                   <TableCell className="text-text-muted">
                     {user.lastLoginAt ? formatDateTime(user.lastLoginAt) : 'Never'}
                   </TableCell>
@@ -167,7 +172,11 @@ export function UsersPage() {
                     <TableCell className="w-12 text-right">
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label={`Actions for ${user.email}`}>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Actions for ${user.email}`}
+                          >
                             <MoreHorizontal aria-hidden="true" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -201,7 +210,12 @@ export function UsersPage() {
           <span>
             Page {page} of {pages}
           </span>
-          <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => setPage(page - 1)}
+          >
             Previous
           </Button>
           <Button

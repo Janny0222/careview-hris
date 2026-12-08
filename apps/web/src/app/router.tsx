@@ -8,6 +8,7 @@ import { RequirePermission } from '@/features/auth/RequirePermission';
 import { AppShell } from '@/layouts/AppShell';
 import { EmployeeShell } from '@/layouts/EmployeeShell';
 import { landingPath } from '@/lib/nav';
+import { RouteErrorPage } from './RouteErrorPage';
 
 /** React.lazy for a named export, so each page lands in its own chunk. */
 function lazyPage<M extends Record<string, unknown>, K extends keyof M>(
@@ -56,7 +57,8 @@ function LandingRedirect() {
   return <Navigate to={landingPath(me)} replace />;
 }
 
-export const routes: RouteObject[] = [
+/** Every page, under one pathless root whose errorElement catches render and chunk-load errors. */
+const pages: RouteObject[] = [
   { path: '/login', element: <LoginPage /> },
   { path: '/login/mfa', element: standalone(<MfaVerifyPage />) },
   { path: '/login/mfa-enroll', element: standalone(<MfaEnrollPage />) },
@@ -95,17 +97,13 @@ export const routes: RouteObject[] = [
           {
             path: '/hr/users',
             element: (
-              <RequirePermission permission="user:read">
-                {inShell(<UsersPage />)}
-              </RequirePermission>
+              <RequirePermission permission="user:read">{inShell(<UsersPage />)}</RequirePermission>
             ),
           },
           {
             path: '/hr/roles',
             element: (
-              <RequirePermission permission="role:read">
-                {inShell(<RolesPage />)}
-              </RequirePermission>
+              <RequirePermission permission="role:read">{inShell(<RolesPage />)}</RequirePermission>
             ),
           },
           {
@@ -134,6 +132,8 @@ export const routes: RouteObject[] = [
   },
   { path: '*', element: <Navigate to="/" replace /> },
 ];
+
+export const routes: RouteObject[] = [{ errorElement: <RouteErrorPage />, children: pages }];
 
 export function createAppRouter() {
   return createBrowserRouter(routes);
