@@ -72,4 +72,5 @@ export function createFilesService(storage: StorageDriver = defaultStorage) {
   };
 }
 
+export type FilesService = ReturnType<typeof createFilesService>;
 export const filesService = createFilesService();

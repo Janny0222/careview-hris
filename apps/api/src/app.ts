@@ -24,6 +24,8 @@ import { auditRoutes } from './modules/audit/index.ts';
 import { companyRoutes, settingsRoutes, settingsService } from './modules/settings/index.ts';
 import { organizationRoutes, organizationService } from './modules/organization/index.ts';
 import { employeesRoutes, employeesService, selfRoutes } from './modules/employees/index.ts';
+import { createDocumentsService, documentsRoutes } from './modules/documents/index.ts';
+import { storage as defaultStorage, type StorageDriver } from './integrations/storage/index.ts';
 import { jobsRoutes } from './modules/jobs/jobs.routes.ts';
 import { rbacService } from './modules/rbac/index.ts';
 import {
@@ -57,6 +59,8 @@ export interface AppDeps {
    * each createApp() call (and each test) has its own counters.
    */
   loginRateLimiter?: RequestHandler;
+  /** File store for employee documents; tests inject a temp-dir driver. */
+  storage?: StorageDriver;
   /** Mounts extra routes before 404 handling (used by tests). */
   extraRoutes?: (router: express.Router) => void;
 }
@@ -94,7 +98,10 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
   routes.mount('/api/v1/org', (r) => organizationRoutes(r, organizationService));
   routes.mount('/api/v1/employees', (r) => employeesRoutes(r, employeesService, rbacService));
-  routes.mount('/api/v1/me', (r) => selfRoutes(r, employeesService, rbacService));
+  const storage = deps.storage ?? defaultStorage;
+  const documentsService = createDocumentsService({ storage });
+  routes.mount('/api/v1/employees', (r) => documentsRoutes(r, documentsService));
+  routes.mount('/api/v1/me', (r) => selfRoutes(r, employeesService, rbacService, documentsService));
   routes.mount('/api/v1/jobs', (r) => jobsRoutes(r));
   routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
   routes.assertComplete();

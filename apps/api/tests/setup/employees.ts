@@ -57,5 +57,6 @@ export async function clearEmployees(): Promise<void> {
     `TRUNCATE employment_history, employee_status_history, salary_history, employee_gov_ids,
        employee_bank_accounts RESTART IDENTITY`,
   );
+  await testSequelize.query('DELETE FROM employee_documents');
   await testSequelize.query('DELETE FROM employees');
 }

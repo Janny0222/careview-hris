@@ -1,6 +1,9 @@
 import type { PermissionKey } from '@careview/shared';
 import {
   activateSchema,
+  archiveDocumentSchema,
+  createDocumentSchema,
+  updateDocumentSchema,
   archiveEmployeeSchema,
   archiveOrgSchema,
   bankAccountSchema,
@@ -37,6 +40,8 @@ import { listEnvelope, type RouteDocs } from './route-docs.ts';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const idParam = z.object({ id: z.uuid() });
+const documentParams = z.object({ id: z.uuid(), docId: z.uuid() });
+const ownDocumentParams = z.object({ docId: z.uuid() });
 const settingKeyParam = z.object({ key: settingKeySchema });
 const orgKindParam = z.object({ kind: orgKindSchema });
 const orgRecordParams = z.object({ kind: orgKindSchema, id: z.uuid() });
@@ -442,6 +447,61 @@ export const routeRegistry: readonly RouteSpec[] = [
     },
   },
 
+  // Employee documents. Uploads are quarantined (scanStatus PENDING) until the scan job marks them
+  // CLEAN; only a CLEAN file can be downloaded. A document of another employee is 404.
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/documents',
+    permission: 'employee:document:read',
+    docs: { summary: "List an employee's live documents", params: idParam, response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/documents',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Upload a document (multipart: file, title, category, employeeVisible)',
+      description:
+        'multipart/form-data. Only PDF, PNG and JPEG whose content matches the extension (422 FILE_REJECTED otherwise); 413 PAYLOAD_TOO_LARGE over the upload limit. Answers 201 with scanStatus PENDING.',
+      params: idParam,
+      body: createDocumentSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/employees/:id/documents/:docId',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Update a document title, category or employee visibility (version check)',
+      description: '409 VERSION_CONFLICT when the version is stale.',
+      params: documentParams,
+      body: updateDocumentSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/documents/:docId/archive',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Archive a document (reason required)',
+      params: documentParams,
+      body: archiveDocumentSchema,
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/documents/:docId/download',
+    permission: 'employee:document:read',
+    docs: {
+      summary: 'Download a document',
+      description:
+        'Streams the file as an attachment (no-store, nosniff). 409 FILE_NOT_AVAILABLE unless the file is CLEAN. Audited as document.downloaded.',
+      params: documentParams,
+    },
+  },
+
   // The signed-in user's own records: the employee comes from users.employee_id, never a param.
   {
     method: 'GET',
@@ -451,6 +511,26 @@ export const routeRegistry: readonly RouteSpec[] = [
       summary: "The signed-in user's own employee record (404 when none is linked)",
       description:
         'Gov IDs are masked; the employee sees their own salary, birth date and address.',
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/documents',
+    permission: 'self:read',
+    docs: {
+      summary: "The signed-in employee's own employee-visible documents",
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/documents/:docId/download',
+    permission: 'self:read',
+    docs: {
+      summary: "Download one of the signed-in employee's own visible documents",
+      description:
+        "404 unless the document is the caller's own, employee-visible and not archived.",
+      params: ownDocumentParams,
     },
   },
 
