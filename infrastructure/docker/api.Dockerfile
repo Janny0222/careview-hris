@@ -28,6 +28,8 @@ WORKDIR /app
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/api/dist ./dist
+# Private file storage (a volume in compose); the runtime user must be able to write to it.
+RUN mkdir -p /var/lib/careview/files && chown node:node /var/lib/careview/files
 USER node
 EXPOSE 4000
 CMD ["node", "--enable-source-maps", "dist/server.js"]

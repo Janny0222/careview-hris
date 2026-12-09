@@ -46,11 +46,27 @@ services:
       postgres:
         condition: service_healthy
 
+  clamav:
+    # Not published on the host: only the worker reaches it, over the compose network.
+    image: clamav/clamav:1.5.5
+    volumes:
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+    restart: unless-stopped
+
   api:
     <<: *api
     command: ['node', '--enable-source-maps', 'dist/server.js']
     environment:
       TRUST_PROXY: '1' # exactly one proxy hop: the web (nginx) container
+      FILE_STORAGE_DIR: /var/lib/careview/files
+    volumes:
+      - files:/var/lib/careview/files
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -64,9 +80,16 @@ services:
   worker:
     <<: *api
     command: ['node', '--enable-source-maps', 'dist/worker.js']
+    environment:
+      CLAMAV_HOST: clamav
+      FILE_STORAGE_DIR: /var/lib/careview/files
+    volumes:
+      - files:/var/lib/careview/files
     depends_on:
       migrate:
         condition: service_completed_successfully
+      clamav:
+        condition: service_healthy
 
   web:
     build:
@@ -90,3 +113,5 @@ services:
 
 volumes:
   pgdata:
+  clamdb:
+  files:

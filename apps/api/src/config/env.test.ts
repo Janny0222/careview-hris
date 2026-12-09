@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEnv, requireEnv } from './env.ts';
+import { parseEnv, requireEnv, requireWorkerEnv } from './env.ts';
 
 const base = {
   NODE_ENV: 'test',
@@ -47,7 +47,9 @@ describe('parseEnv', () => {
       ...appOnly,
       NODE_ENV: 'production',
       PUBLIC_BASE_URL: 'https://hris.example.com',
+      FILE_STORAGE_DIR: '/var/lib/careview/files',
     });
+    expect(env.CLAMAV_HOST).toBeUndefined(); // only the worker needs it
     expect(env.DATABASE_URL_MIGRATOR).toBeUndefined();
     expect(env.DATABASE_URL_TEST).toBeUndefined();
     expect(() => requireEnv(env, 'DATABASE_URL_MIGRATOR')).toThrow(/DATABASE_URL_MIGRATOR/);
@@ -60,6 +62,26 @@ describe('parseEnv', () => {
     ).toBe('https://hris.example.com');
     expect(() => parseEnv({ ...base, PUBLIC_BASE_URL: 'ftp://x.example' })).toThrow();
     expect(() => parseEnv({ ...base, NODE_ENV: 'production' })).toThrow(/PUBLIC_BASE_URL/);
+  });
+
+  it('file storage and scanner settings', () => {
+    const prod = { ...base, NODE_ENV: 'production', PUBLIC_BASE_URL: 'https://hris.example.com' };
+    expect(() => parseEnv(prod)).toThrow(/FILE_STORAGE_DIR/);
+    expect(parseEnv(base).FILE_STORAGE_DIR).toBe('./var/files');
+    const e = parseEnv(base);
+    expect([e.CLAMAV_PORT, e.UPLOAD_MAX_BYTES, e.IMPORT_MAX_ROWS]).toEqual([3310, 10485760, 50000]);
+  });
+
+  it('the worker, not the api, requires CLAMAV_HOST in production', () => {
+    const prod = {
+      ...base,
+      NODE_ENV: 'production',
+      PUBLIC_BASE_URL: 'https://hris.example.com',
+      FILE_STORAGE_DIR: '/var/lib/careview/files',
+    };
+    expect(() => requireWorkerEnv(parseEnv(prod))).toThrow(/CLAMAV_HOST/);
+    expect(() => requireWorkerEnv(parseEnv({ ...prod, CLAMAV_HOST: 'clamav' }))).not.toThrow();
+    expect(() => requireWorkerEnv(parseEnv(base))).not.toThrow();
   });
 
   it('requires DATABASE_URL_TEST when NODE_ENV=test', () => {

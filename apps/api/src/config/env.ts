@@ -64,6 +64,16 @@ const schema = z
      * production; defaults to the Vite dev origin elsewhere.
      */
     PUBLIC_BASE_URL: z.url({ protocol: /^https?$/ }).optional(),
+    /** Private file store root. Defaults to ./var/files outside production; required there. */
+    FILE_STORAGE_DIR: z.string().min(1).optional(),
+    /**
+     * clamd host. Optional here so the api boots without it; the worker (the only scanner) must
+     * have it in production, which `requireWorkerEnv` checks at its startup.
+     */
+    CLAMAV_HOST: z.string().min(1).optional(),
+    CLAMAV_PORT: z.coerce.number().int().positive().default(3310),
+    UPLOAD_MAX_BYTES: z.coerce.number().int().positive().default(10_485_760),
+    IMPORT_MAX_ROWS: z.coerce.number().int().positive().default(50_000),
   })
   .refine((e) => !(e.NODE_ENV === 'production' && e.DEMO_PASSWORD !== undefined), {
     message: 'DEMO_PASSWORD must not be set when NODE_ENV=production',
@@ -77,8 +87,13 @@ const schema = z
     message: 'PUBLIC_BASE_URL is required when NODE_ENV=production',
     path: ['PUBLIC_BASE_URL'],
   })
+  .refine((e) => e.NODE_ENV !== 'production' || e.FILE_STORAGE_DIR !== undefined, {
+    message: 'FILE_STORAGE_DIR is required when NODE_ENV=production',
+    path: ['FILE_STORAGE_DIR'],
+  })
   .transform((e) => ({
     ...e,
+    FILE_STORAGE_DIR: e.FILE_STORAGE_DIR ?? './var/files',
     PUBLIC_BASE_URL: (e.PUBLIC_BASE_URL ?? DEV_PUBLIC_BASE_URL).replace(/\/+$/, ''),
   }));
 
@@ -91,6 +106,16 @@ export function requireEnv(e: Env, key: OptionalKey): string {
   const value = e[key];
   if (value === undefined) throw new Error(`${key} is required here but not set`);
   return value;
+}
+
+/**
+ * The worker is the only process that scans files, so only it needs clamd in production. Throws
+ * with a clear message; called from the worker bootstrap, never from the shared schema.
+ */
+export function requireWorkerEnv(e: Env): void {
+  if (e.NODE_ENV === 'production' && e.CLAMAV_HOST === undefined) {
+    throw new Error('CLAMAV_HOST is required for the worker when NODE_ENV=production');
+  }
 }
 
 export function parseEnv(source: Record<string, string | undefined>): Env {

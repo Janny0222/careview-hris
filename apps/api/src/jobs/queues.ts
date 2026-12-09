@@ -1,7 +1,7 @@
 import type { PgBoss, QueuePolicy } from 'pg-boss';
 
 /** Queue names. Later phases add to this. */
-export const QUEUES = { systemPing: 'system-ping' } as const;
+export const QUEUES = { systemPing: 'system-ping', fileScan: 'file-scan' } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
 export interface QueueOptions {
@@ -19,6 +19,7 @@ export interface QueueOptions {
 
 export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.systemPing]: { policy: 'exclusive', retryLimit: 2, retryDelay: 1 },
+  [QUEUES.fileScan]: { policy: 'exclusive', retryLimit: 5, retryDelay: 60, retryBackoff: true },
 };
 
 /**

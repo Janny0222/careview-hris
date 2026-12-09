@@ -18,5 +18,20 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+  clamav:
+    # Malware scanner for uploaded documents. The first start downloads signatures (several
+    # minutes); the healthcheck passes once clamd answers.
+    image: clamav/clamav:1.5.5
+    ports:
+      - '3310:3310'
+    volumes:
+      - clamdb:/var/lib/clamav
+    healthcheck:
+      test: ['CMD', '/usr/local/bin/clamdcheck.sh']
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
 volumes:
   pgdata:
+  clamdb:

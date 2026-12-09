@@ -14,3 +14,5 @@ e2e/.demo-secrets.json
 # TLS certificates and keys (mounted into nginx by docker-compose.prod.yml)
 infrastructure/certs/
 *.pem
+
+apps/api/var/
