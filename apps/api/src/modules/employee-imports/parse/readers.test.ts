@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { EMPLOYEE_IMPORT_FIELDS } from '@careview/shared';
 import ExcelJS from 'exceljs';
 import { zipSync } from 'fflate';
+import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
   FIXTURE_BASELINE_EMPLOYEES,
@@ -202,8 +203,107 @@ describe('readXlsx', () => {
 
     it('rejects a size mismatch even when under the limit (no silent truncation)', async () => {
       const crafted = lie(zipSync({ 'xl/worksheets/sheet1.xml': zeros(1) }), 10);
-      expect(() => inspectXlsx(crafted)).toThrowError(/size mismatch/);
+      expect(() => inspectXlsx(crafted)).toThrowError(/inconsistent/);
       await expect(collect(crafted)).rejects.toMatchObject({ code: 'FILE_REJECTED' });
+    });
+
+    // Hand-built zips (nothing here is committed): local and central headers written directly.
+    const local = (name: string, method: number, csize: number, usize: number) => {
+      const n = Buffer.from(name);
+      const b = Buffer.alloc(30);
+      b.writeUInt32LE(0x04034b50, 0);
+      b.writeUInt16LE(20, 4);
+      b.writeUInt16LE(method, 8);
+      b.writeUInt32LE(csize, 18);
+      b.writeUInt32LE(usize, 22);
+      b.writeUInt16LE(n.length, 26);
+      return Buffer.concat([b, n]);
+    };
+    const central = (name: string, method: number, c: number, u: number, off: number) => {
+      const n = Buffer.from(name);
+      const b = Buffer.alloc(46);
+      b.writeUInt32LE(0x02014b50, 0);
+      b.writeUInt16LE(20, 4);
+      b.writeUInt16LE(20, 6);
+      b.writeUInt16LE(method, 10);
+      b.writeUInt32LE(c, 20);
+      b.writeUInt32LE(u, 24);
+      b.writeUInt16LE(n.length, 28);
+      b.writeUInt32LE(off, 42);
+      return Buffer.concat([b, n]);
+    };
+    const assemble = (body: Buffer[], cd: Buffer[], count: number) => {
+      const bodyLen = body.reduce((n, b) => n + b.length, 0);
+      const dir = Buffer.concat(cd);
+      const e = Buffer.alloc(22);
+      e.writeUInt32LE(0x06054b50, 0);
+      e.writeUInt16LE(count, 8);
+      e.writeUInt16LE(count, 10);
+      e.writeUInt32LE(dir.length, 12);
+      e.writeUInt32LE(bodyLen, 16);
+      return Buffer.concat([...body, dir, e]);
+    };
+
+    it('rejects a duplicate central-directory name with a hidden local header', async () => {
+      const wbXml = Buffer.from('<workbook><workbookPr/></workbook>');
+      const wbC = deflateRawSync(wbXml);
+      const bombRaw = Buffer.alloc(3 * 1024 * 1024);
+      const bomb = deflateRawSync(bombRaw);
+      const real = Buffer.concat([local('xl/workbook.xml', 8, wbC.length, wbXml.length), wbC]);
+      const hidden = Buffer.concat([
+        local('xl/workbook.xml', 8, bomb.length, bombRaw.length),
+        bomb,
+      ]);
+      const padHead = local('pad.bin', 0, hidden.length, hidden.length);
+      const crafted = assemble(
+        [real, padHead, hidden],
+        [
+          central('xl/workbook.xml', 8, bomb.length, bombRaw.length, real.length + padHead.length),
+          central('xl/workbook.xml', 8, wbC.length, wbXml.length, 0),
+          central('pad.bin', 0, hidden.length, hidden.length, real.length),
+        ],
+        3,
+      );
+      expect(() => inspectXlsx(crafted, 1024 * 1024)).toThrowError(
+        expect.objectContaining({ code: 'FILE_REJECTED' }),
+      );
+      expect(() => inspectXlsx(crafted)).toThrowError(
+        expect.objectContaining({ code: 'FILE_REJECTED' }),
+      );
+      await expect(collect(crafted)).rejects.toMatchObject({ code: 'FILE_REJECTED' });
+    });
+
+    it('rejects the same name twice in the local headers', async () => {
+      const a = Buffer.concat([local('xl/workbook.xml', 0, 3, 3), Buffer.from('abc')]);
+      const crafted = assemble(
+        [a, a],
+        [central('xl/workbook.xml', 0, 3, 3, 0), central('xl/workbook.xml', 0, 3, 3, a.length)],
+        2,
+      );
+      expect(() => inspectXlsx(crafted)).toThrowError(/inconsistent/);
+    });
+
+    it('rejects a central directory that names entries the stream never saw', async () => {
+      const a = Buffer.concat([local('a.txt', 0, 3, 3), Buffer.from('abc')]);
+      const crafted = assemble(
+        [a],
+        [central('a.txt', 0, 3, 3, 0), central('ghost.txt', 0, 3, 3, 1)],
+        2,
+      );
+      expect(() => inspectXlsx(crafted)).toThrowError(/inconsistent/);
+    });
+
+    it('reads an ExcelJS workbook, which uses data descriptors, through the canonical repack', async () => {
+      const wb = new ExcelJS.Workbook();
+      wb.addWorksheet('S').addRow(['x', 7]);
+      const buf = Buffer.from(await wb.xlsx.writeBuffer());
+      const flags: number[] = [];
+      for (let i = 0; i + 10 < buf.length; i++) {
+        if (buf.readUInt32LE(i) === 0x04034b50) flags.push(buf.readUInt16LE(i + 6));
+      }
+      expect(flags.length).toBeGreaterThan(0);
+      const [row] = await collect(buf);
+      expect(row!.cells).toEqual(['x', 7]);
     });
 
     it('rejects a lying workbook that needs the repack path', async () => {

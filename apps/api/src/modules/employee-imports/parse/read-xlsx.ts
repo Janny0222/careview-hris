@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import ExcelJS from 'exceljs';
-import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync, zipSync, type Zippable } from 'fflate';
+import { Unzip, UnzipInflate, UnzipPassThrough, zipSync, type Zippable } from 'fflate';
 import { AppError } from '../../../utils/app-error.ts';
 import { cellValue, type CellValue } from './text.ts';
 
@@ -18,39 +18,87 @@ export interface XlsxRow {
 }
 
 const reject = (message: string) => new AppError(422, 'FILE_REJECTED', message);
+const invalid = () => reject('The file is not a valid .xlsx workbook');
+const corrupt = () => reject('The file is corrupt (zip entries are inconsistent)');
+
+interface CentralEntry {
+  name: string;
+  offset: number;
+  compressedSize: number;
+  size: number;
+}
+
+/** The central directory, parsed by hand (names and declared sizes only; nothing is inflated). */
+function readCentralDirectory(buf: Buffer): CentralEntry[] {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 0xffff); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw invalid();
+  const count = buf.readUInt16LE(eocd + 10);
+  let pos = buf.readUInt32LE(eocd + 16);
+  if (count === 0xffff || pos === 0xffffffff) throw invalid(); // zip64 is not accepted
+  const entries: CentralEntry[] = [];
+  for (let n = 0; n < count; n++) {
+    if (pos + 46 > buf.length || buf.readUInt32LE(pos) !== 0x02014b50) throw invalid();
+    const flags = buf.readUInt16LE(pos + 8);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const skip = nameLen + buf.readUInt16LE(pos + 30) + buf.readUInt16LE(pos + 32);
+    if (pos + 46 + skip > buf.length) throw invalid();
+    const compressedSize = buf.readUInt32LE(pos + 20);
+    const size = buf.readUInt32LE(pos + 24);
+    if (compressedSize === 0xffffffff || size === 0xffffffff) throw invalid();
+    entries.push({
+      name: buf.toString(flags & 0x800 ? 'utf8' : 'latin1', pos + 46, pos + 46 + nameLen),
+      offset: buf.readUInt32LE(pos + 42),
+      compressedSize,
+      size,
+    });
+    pos += 46 + skip;
+  }
+  return entries;
+}
 
 /**
- * Inflates every entry in a streaming pass, discarding the output, and counts the bytes that
- * really come out. The sizes a zip declares are attacker-controlled, so they are only compared
- * with the truth: an entry whose real size differs from its declared size, or a total over the
- * limit, is rejected (the pass aborts as soon as the limit is crossed, so memory stays flat).
+ * The only place attacker bytes are ever inflated. A streaming pass over the local entries counts
+ * the bytes that really come out (aborting once the total passes the limit) and keeps them. The
+ * file is then rejected unless the central directory agrees with what was actually read:
+ * unique names, the same entries in the same order, and the declared sizes equal to the real ones.
+ * Nothing but these verified entries is used afterwards; the original archive is never inflated
+ * a second time.
  */
-function verifyInflatedSize(buf: Buffer, limit: number): number {
-  const declared = new Map<string, number>();
-  try {
-    unzipSync(buf, {
-      filter: (f) => {
-        declared.set(f.name, f.originalSize);
-        return false;
-      },
-    });
-  } catch {
-    throw reject('The file is not a valid .xlsx workbook');
-  }
+function verifyAndExtract(
+  buf: Buffer,
+  limit: number,
+): { entries: Map<string, Uint8Array>; bytes: number } {
+  const central = readCentralDirectory(buf);
+  const declaredTotal = central.reduce((sum, e) => sum + e.size, 0);
+  if (declaredTotal > limit) throw reject('The file is too large when unpacked');
+
+  const chunks = new Map<string, Uint8Array[]>();
+  const order: string[] = [];
   let total = 0;
   let failure: AppError | null = null;
-  const actual = new Map<string, number>();
   try {
     const unzip = new Unzip((file) => {
-      actual.set(file.name, 0);
+      if (chunks.has(file.name)) {
+        failure = corrupt(); // the same name twice in the local headers
+        throw failure;
+      }
+      const mine: Uint8Array[] = [];
+      chunks.set(file.name, mine);
+      order.push(file.name);
       file.ondata = (err, chunk) => {
         if (err) throw err;
         total += chunk.length;
-        actual.set(file.name, actual.get(file.name)! + chunk.length);
         if (total > limit) {
           failure = reject('The file is too large when unpacked');
           throw failure;
         }
+        mine.push(chunk);
       };
       file.start();
     });
@@ -63,36 +111,50 @@ function verifyInflatedSize(buf: Buffer, limit: number): number {
   } catch (err) {
     if (failure) throw failure;
     if (err instanceof AppError) throw err;
-    throw reject('The file is not a valid .xlsx workbook');
+    throw invalid();
   }
-  for (const [name, size] of declared) {
-    if (name.endsWith('/')) continue;
-    if (actual.get(name) !== size) throw reject('The file is corrupt (entry size mismatch)');
+
+  // The central directory must describe exactly the local entries the stream saw, in file order.
+  const byOffset = [...central].sort((a, b) => a.offset - b.offset);
+  if (
+    new Set(central.map((e) => e.name)).size !== central.length ||
+    byOffset.length !== order.length ||
+    byOffset.some((e, i) => e.name !== order[i])
+  ) {
+    throw corrupt();
   }
-  for (const name of actual.keys()) {
-    if (!declared.has(name)) throw reject('The file is corrupt (entry mismatch)');
+  const entries = new Map<string, Uint8Array>();
+  for (const e of central) {
+    const parts = chunks.get(e.name)!;
+    const data = new Uint8Array(parts.reduce((s, p) => s + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      data.set(p, at);
+      at += p.length;
+    }
+    if (data.length !== e.size) throw corrupt();
+    entries.set(e.name, data);
   }
-  return total;
+  return { entries, bytes: total };
 }
 
 /**
- * Checks the real inflated size (see `verifyInflatedSize`), then reads whether the workbook uses
- * the 1904 date system. Over the limit or a lying size gives `FILE_REJECTED`.
+ * Verifies the archive (see `verifyAndExtract`) and reads whether the workbook uses the 1904 date
+ * system. Over the limit, a lying size, a duplicate name or an inconsistent directory gives
+ * `FILE_REJECTED`.
  */
 export function inspectXlsx(
   buf: Buffer,
   maxUncompressedBytes: number = MAX_UNCOMPRESSED_BYTES,
 ): { date1904: boolean; uncompressedBytes: number } {
-  const uncompressedBytes = verifyInflatedSize(buf, maxUncompressedBytes);
-  let workbook: Uint8Array | undefined;
-  try {
-    workbook = unzipSync(buf, { filter: (f) => f.name === 'xl/workbook.xml' })['xl/workbook.xml'];
-  } catch {
-    throw reject('The file is not a valid .xlsx workbook');
-  }
-  const xml = workbook ? new TextDecoder().decode(workbook) : '';
-  const date1904 = /<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(xml);
-  return { date1904, uncompressedBytes };
+  const { entries, bytes } = verifyAndExtract(buf, maxUncompressedBytes);
+  return { date1904: workbookIs1904(entries), uncompressedBytes: bytes };
+}
+
+function workbookIs1904(entries: Map<string, Uint8Array>): boolean {
+  const wb = entries.get('xl/workbook.xml');
+  const xml = wb ? new TextDecoder().decode(wb) : '';
+  return /<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(xml);
 }
 
 const ORDER = [
@@ -105,28 +167,18 @@ const ORDER = [
 ];
 
 /**
- * ExcelJS's streaming reader needs the workbook parts before the sheets. Excel writes them first;
- * some writers do not, so such a file is repacked (stored, no recompression) in reading order.
+ * A fresh, canonical archive built only from the verified entries, workbook parts first (ExcelJS's
+ * streaming reader needs them before the sheets), stored without compression.
  */
-function ensureReadableOrder(buf: Buffer): Buffer {
-  const names: string[] = [];
-  unzipSync(buf, {
-    filter: (f) => {
-      names.push(f.name);
-      return false;
-    },
-  });
-  const firstSheet = names.findIndex((n) => n.startsWith('xl/worksheets/sheet'));
-  const lastPart = Math.max(...ORDER.map((n) => names.indexOf(n)));
-  if (firstSheet === -1 || lastPart < firstSheet) return buf;
-  const files = unzipSync(buf);
+function canonicalZip(entries: Map<string, Uint8Array>): Buffer {
   const rank = (n: string) => {
     const i = ORDER.indexOf(n);
     return i === -1 ? ORDER.length : i;
   };
   const ordered: Zippable = {};
-  for (const name of Object.keys(files).sort((a, b) => rank(a) - rank(b))) {
-    ordered[name] = [files[name]!, { level: 0 }];
+  for (const name of [...entries.keys()].sort((a, b) => rank(a) - rank(b))) {
+    if (name.endsWith('/')) continue;
+    ordered[name] = [entries.get(name)!, { level: 0 }];
   }
   return Buffer.from(zipSync(ordered));
 }
@@ -140,10 +192,10 @@ export async function* readXlsx(
   opts: { maxRows: number; maxUncompressedBytes?: number },
 ): AsyncGenerator<XlsxRow> {
   const limit = opts.maxUncompressedBytes ?? MAX_UNCOMPRESSED_BYTES;
-  // Real inflated size is verified before ExcelJS (or the repack below) sees any of the data.
-  inspectXlsx(buf, limit);
+  // Only the verified entries, repacked, ever reach ExcelJS; the upload itself never does.
+  const { entries } = verifyAndExtract(buf, limit);
 
-  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([ensureReadableOrder(buf)]), {
+  const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([canonicalZip(entries)]), {
     worksheets: 'emit',
     sharedStrings: 'cache',
     styles: 'cache',
