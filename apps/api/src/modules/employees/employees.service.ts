@@ -416,7 +416,7 @@ export function createEmployeesService(
         id,
         meta,
         input.reason,
-        (t) =>
+        async (t) =>
           applyEffectiveChange(
             'salary_history',
             id,
@@ -424,7 +424,9 @@ export function createEmployeesService(
             {
               salary_type: input.salaryType,
               base_rate: input.baseRate,
-              is_minimum_wage_earner: input.isMinimumWageEarner,
+              // Omitted: carry the latest row's flag forward rather than resetting it.
+              is_minimum_wage_earner:
+                input.isMinimumWageEarner ?? (await repo.latestMinimumWageFlag(id, t)),
               reason: input.reason,
             },
             t,

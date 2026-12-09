@@ -411,6 +411,16 @@ export const employeesRepository = {
     );
   },
 
+  /** The minimum-wage-earner flag of the latest salary row (false when there is none). */
+  async latestMinimumWageFlag(employeeId: string, transaction: Transaction): Promise<boolean> {
+    const rows = await sequelize.query<{ flag: boolean }>(
+      `SELECT is_minimum_wage_earner AS flag FROM salary_history
+       WHERE employee_id = :employeeId ORDER BY valid_from DESC LIMIT 1`,
+      { replacements: { employeeId }, type: QueryTypes.SELECT, transaction },
+    );
+    return rows[0]?.flag ?? false;
+  },
+
   /** Every salary row, newest first. */
   async salaryHistory(employeeId: string): Promise<Row[]> {
     return sequelize.query<Row>(

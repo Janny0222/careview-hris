@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetDb, resetSettings, testSequelize } from '../../../tests/setup/db.ts';
 import {
+  clearEmployees,
   createOrgFixture,
   insertEmployee,
   type OrgFixture,
@@ -49,14 +50,13 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await testSequelize.query('TRUNCATE employees RESTART IDENTITY CASCADE');
+  await clearEmployees();
   employeeId = await insertEmployee(fx, 'ED-1');
 });
 
 afterAll(async () => {
-  await testSequelize.query(
-    'TRUNCATE employees, branches, departments, positions RESTART IDENTITY CASCADE',
-  );
+  await clearEmployees();
+  await testSequelize.query('TRUNCATE branches, departments, positions RESTART IDENTITY CASCADE');
   await testSequelize.close();
 });
 

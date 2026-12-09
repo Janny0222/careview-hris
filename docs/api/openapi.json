@@ -3475,8 +3475,7 @@
                     "pattern": "^\\d{1,12}(\\.\\d{1,2})?$"
                   },
                   "isMinimumWageEarner": {
-                    "type": "boolean",
-                    "default": false
+                    "type": "boolean"
                   },
                   "validFrom": {
                     "type": "string",

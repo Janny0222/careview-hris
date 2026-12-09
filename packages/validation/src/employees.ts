@@ -140,7 +140,12 @@ export const statusChangeSchema = z.strictObject({
 export type StatusChangeInput = z.infer<typeof statusChangeSchema>;
 
 /** `POST /employees/:id/salary` */
-export const salaryChangeSchema = z.strictObject({ ...salaryShape, ...effective });
+export const salaryChangeSchema = z.strictObject({
+  ...salaryShape,
+  // Omitted: keeps the flag of the latest salary row (no silent reset to false).
+  isMinimumWageEarner: z.boolean().optional(),
+  ...effective,
+});
 export type SalaryChangeInput = z.infer<typeof salaryChangeSchema>;
 
 export const REVEALABLE_FIELDS = ['sss', 'philhealth', 'pagibig', 'tin', 'bankAccountNo'] as const;

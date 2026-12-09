@@ -476,6 +476,34 @@ describe('changes', () => {
     expect(bk.status).toBe(403);
   });
 
+  it('a salary change that omits isMinimumWageEarner keeps the current flag', async () => {
+    const emp = await createEmployee({
+      salary: { salaryType: 'DAILY', baseRate: '645.00', isMinimumWageEarner: true },
+    });
+    const res = await call(app, admin, 'POST', `/api/v1/employees/${emp.id}/salary`, {
+      salaryType: 'DAILY',
+      baseRate: '695.00',
+      validFrom: '2025-07-01',
+      reason: 'Regional wage order adjustment',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.kind).toBe('inserted');
+    expect(res.body.employee.currentSalary).toMatchObject({
+      baseRate: '695.00',
+      isMinimumWageEarner: true,
+    });
+    // Sending the flag explicitly still changes it.
+    const off = await call(app, admin, 'POST', `/api/v1/employees/${emp.id}/salary`, {
+      salaryType: 'DAILY',
+      baseRate: '695.00',
+      isMinimumWageEarner: false,
+      validFrom: '2025-07-01',
+      reason: 'Regional wage order adjustment',
+    });
+    expect(off.body.kind).toBe('corrected');
+    expect(off.body.employee.currentSalary.isMinimumWageEarner).toBe(false);
+  });
+
   it('employment and status changes are dated and audited; history lists typed events', async () => {
     const emp = await createEmployee();
     const transfer = await call(app, admin, 'POST', `/api/v1/employees/${emp.id}/employment`, {
@@ -585,23 +613,34 @@ describe('changes', () => {
 
 describe('/me/profile', () => {
   it('a linked employee user gets their own record with masked IDs and currentSalary', async () => {
-    const emp = await createEmployee();
+    const other = await createEmployee();
+    const own = await createEmployee({
+      employeeNo: '0008',
+      lastName: 'Santos',
+      firstName: 'Ben',
+      companyEmail: 'ben.sample@example.test',
+      salary: { salaryType: 'MONTHLY', baseRate: '31000.00', isMinimumWageEarner: false },
+      govIds: { sss: '0298765432' },
+    });
     const user = await createUser(['EMPLOYEE']);
     await testSequelize.query('UPDATE users SET employee_id = :e WHERE id = :u', {
-      replacements: { e: emp.id, u: user.id },
+      replacements: { e: own.id, u: user.id },
     });
     const me = await sessionFor(user);
     const res = await call(app, me, 'GET', '/api/v1/me/profile');
     expect(res.status).toBe(200);
+    // The linked (second) employee, never the first one.
+    expect(res.body.employee.id).toBe(own.id);
+    expect(res.body.employee.id).not.toBe(other.id);
     expect(res.body.employee).toMatchObject({
-      id: emp.id,
-      employeeNo: '0007',
-      govIds: { sss: { last4: '5678' } },
-      currentSalary: { baseRate: '25000.00' },
+      employeeNo: '0008',
+      govIds: { sss: { last4: '5432' } },
+      currentSalary: { baseRate: '31000.00' },
     });
     expectNoPlaintext(JSON.stringify(res.body));
+    expect(JSON.stringify(res.body)).not.toContain('0298765432');
     // An EMPLOYEE can't read other records.
-    expect((await call(app, me, 'GET', `/api/v1/employees/${emp.id}`)).status).toBe(403);
+    expect((await call(app, me, 'GET', `/api/v1/employees/${other.id}`)).status).toBe(403);
   });
 
   it('an unlinked user gets 404', async () => {
