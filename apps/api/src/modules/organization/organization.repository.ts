@@ -180,22 +180,6 @@ export const organizationRepository = {
     return rows[0] ? toDto(rows[0]) : null;
   },
 
-  /** The id of the live record whose code or name equals `value` (case-insensitive). Code wins. */
-  async resolveRef(
-    kind: OrgKind,
-    value: string,
-    transaction?: Transaction,
-  ): Promise<string | null> {
-    const cfg = KIND_CONFIG[kind];
-    const rows = await sequelize.query<{ id: string }>(
-      `SELECT id FROM ${cfg.table}
-       WHERE archived_at IS NULL AND (upper(code) = upper(:v) OR upper(${cfg.nameCol}) = upper(:v))
-       ORDER BY (upper(code) = upper(:v)) DESC, id LIMIT 1`,
-      { replacements: { v: value.trim() }, type: QueryTypes.SELECT, ...tx(transaction) },
-    );
-    return rows[0]?.id ?? null;
-  },
-
   /** Every live record whose code or name equals `value` (case-insensitive), flagged by code match. */
   async lookupRef(
     kind: OrgKind,

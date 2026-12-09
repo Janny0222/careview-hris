@@ -157,6 +157,26 @@ function workbookIs1904(entries: Map<string, Uint8Array>): boolean {
   return /<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(xml);
 }
 
+/** C0 controls other than tab, LF and CR: never legal in XML 1.0. */
+function hasIllegalXmlByte(data: Uint8Array): boolean {
+  for (const b of data) {
+    if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) return true;
+  }
+  return false;
+}
+
+/**
+ * Every XML part must be free of bytes XML 1.0 forbids. ExcelJS's parser slows to a crawl on such
+ * input (a small zip of NUL bytes pins a CPU for minutes), so it never gets to see it.
+ */
+function assertXmlBytes(entries: Map<string, Uint8Array>): void {
+  for (const [name, data] of entries) {
+    if (/\.(xml|rels)$/i.test(name) && hasIllegalXmlByte(data)) {
+      throw reject('The workbook contains characters that are not allowed in a spreadsheet');
+    }
+  }
+}
+
 const ORDER = [
   '[Content_Types].xml',
   '_rels/.rels',
@@ -189,11 +209,18 @@ function canonicalZip(entries: Map<string, Uint8Array>): Buffer {
  */
 export async function* readXlsx(
   buf: Buffer,
-  opts: { maxRows: number; maxUncompressedBytes?: number },
+  opts: {
+    maxRows: number;
+    maxUncompressedBytes?: number;
+    /** Called once, before the first row, with workbook-level facts. */
+    onWorkbook?: (info: { date1904: boolean }) => void;
+  },
 ): AsyncGenerator<XlsxRow> {
   const limit = opts.maxUncompressedBytes ?? MAX_UNCOMPRESSED_BYTES;
   // Only the verified entries, repacked, ever reach ExcelJS; the upload itself never does.
   const { entries } = verifyAndExtract(buf, limit);
+  assertXmlBytes(entries);
+  opts.onWorkbook?.({ date1904: workbookIs1904(entries) });
 
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([canonicalZip(entries)]), {
     worksheets: 'emit',

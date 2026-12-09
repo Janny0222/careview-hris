@@ -4,6 +4,12 @@ import {
   archiveDocumentSchema,
   createDocumentSchema,
   updateDocumentSchema,
+  cancelImportSchema,
+  createMappingProfileSchema,
+  importMappingSchema,
+  importRowsQuerySchema,
+  listImportsQuerySchema,
+  updateMappingProfileSchema,
   archiveEmployeeSchema,
   archiveOrgSchema,
   bankAccountSchema,
@@ -532,6 +538,132 @@ export const routeRegistry: readonly RouteSpec[] = [
         "404 unless the document is the caller's own, employee-visible and not archived.",
       params: ownDocumentParams,
     },
+  },
+
+  // Employee imports (all employee:import). Upload stores the file privately (kept 2 years, not
+  // scanned: Decision 10) and detects the header; validation always runs as a job (Decision 6).
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/template',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Download the employee import template (careview-employee-template.xlsx)',
+      description: 'An .xlsx attachment with drop-downs of the live organization codes.',
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports',
+    permission: 'employee:import',
+    docs: { summary: 'List import batches', query: listImportsQuerySchema, response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Upload an employee masterlist (multipart: file)',
+      description:
+        'multipart/form-data, .xlsx or .csv only (422 FILE_REJECTED otherwise; a non-UTF-8 CSV gets "Save the file as CSV UTF-8"); 413 over the upload limit. Answers 201 { batch, detection, sampleRows, profileApplied }: status MAPPED when a saved profile matches the headers, else PARSED. Audited as import.uploaded with the sha256 only.',
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id',
+    permission: 'employee:import',
+    docs: { summary: 'Get an import batch with its stats', params: idParam },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employee-imports/:id/mapping',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Set the sheet, header row, column mapping and date format',
+      description:
+        'From PARSED, MAPPED or VALIDATED (409 INVALID_STATE otherwise); clears staged rows and sets MAPPED. Employee Number must be mapped (400). 409 VERSION_CONFLICT on a stale version.',
+      params: idParam,
+      body: importMappingSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/validate',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Start the validation job',
+      description:
+        'From MAPPED only (409 INVALID_STATE otherwise). Sets VALIDATING and answers 202 { jobId }; poll GET /jobs/:id, then the batch.',
+      params: idParam,
+      status: 202,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id/rows',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Staged rows with their issues (UPDATE rows carry a diff; gov IDs as last 4 only)',
+      params: idParam,
+      query: importRowsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/cancel',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Cancel a batch before it is confirmed',
+      description:
+        '409 INVALID_STATE once confirmed. Staged rows are deleted. Audited as import.cancelled.',
+      params: idParam,
+      body: cancelImportSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id/error-report',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Download the error report (.xlsx of the INVALID and DUPLICATE rows)',
+      description: '404 until validation has produced one.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/import-mapping-profiles',
+    permission: 'employee:import',
+    docs: { summary: 'List saved column-mapping profiles' },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/import-mapping-profiles',
+    permission: 'employee:import',
+    docs: {
+      summary: "Save a batch's mapping as a named profile",
+      description:
+        'Copies the mapping, date format and header signature of the batch; a later upload with the same headers is mapped automatically. 409 CONFLICT on a duplicate name.',
+      body: createMappingProfileSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/import-mapping-profiles/:id',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Rename a profile or change its mapping (version check)',
+      params: idParam,
+      body: updateMappingProfileSchema,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/import-mapping-profiles/:id',
+    permission: 'employee:import',
+    docs: { summary: 'Delete a mapping profile', params: idParam, status: 204 },
   },
 
   // Background jobs. `permission: null` on purpose: the creator may read their own job even

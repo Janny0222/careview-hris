@@ -170,17 +170,24 @@ describe('organization records', () => {
     expect(missing.status).toBe(400);
   });
 
-  it('resolveRef matches code or name case-insensitively, active records only', async () => {
+  it('resolveRefStrict matches code or name case-insensitively, active records only', async () => {
     const { id } = (await createBranch('ILO')).body.record;
-    expect(await organizationService.resolveRef('branches', 'ilo')).toBe(id);
-    expect(await organizationService.resolveRef('branches', 'branch ilo')).toBe(id);
-    expect(await organizationService.resolveRef('branches', 'nope')).toBeNull();
-    expect(await organizationService.resolveRef('employment-types', 'part-time')).not.toBeNull();
+    const found = { status: 'found', id };
+    expect(await organizationService.resolveRefStrict('branches', 'ilo')).toEqual(found);
+    expect(await organizationService.resolveRefStrict('branches', 'branch ilo')).toEqual(found);
+    expect(await organizationService.resolveRefStrict('branches', 'nope')).toEqual({
+      status: 'unknown',
+    });
+    expect(
+      await organizationService.resolveRefStrict('employment-types', 'part-time'),
+    ).toMatchObject({ status: 'found' });
     await call(app, admin, 'POST', `/api/v1/org/branches/${id}/archive`, {
       reason: 'Closed',
       version: 1,
     });
-    expect(await organizationService.resolveRef('branches', 'ILO')).toBeNull();
+    expect(await organizationService.resolveRefStrict('branches', 'ILO')).toEqual({
+      status: 'unknown',
+    });
     expect(await organizationService.listActive('branches')).toEqual([]);
   });
 

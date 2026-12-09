@@ -84,11 +84,6 @@ export function createOrganizationService(
       return repo.list(kind, { includeArchived: false });
     },
 
-    /** The id of the active record whose code or name matches (case-insensitive), else null. */
-    resolveRef(kind: OrgKind, codeOrName: string, t?: Transaction): Promise<string | null> {
-      return repo.resolveRef(kind, codeOrName, t);
-    },
-
     /**
      * Resolve a code or name for imports. A code is unique and wins; a name matching two or more
      * live records is `ambiguous` (never silently picked).

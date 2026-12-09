@@ -1,0 +1,76 @@
+import {
+  EMPLOYEE_IMPORT_FIELDS,
+  IMPORT_BATCH_STATUSES,
+  IMPORT_ROW_STATUSES,
+  type ImportFieldKey,
+} from '@careview/shared';
+import { z } from 'zod';
+import { uuidSchema } from './common.ts';
+
+export const IMPORT_DATE_FORMATS = ['ISO', 'MDY', 'DMY'] as const;
+export type ImportDateFormat = (typeof IMPORT_DATE_FORMATS)[number];
+
+const fieldKeys = EMPLOYEE_IMPORT_FIELDS.map((f) => f.key) as [ImportFieldKey, ...ImportFieldKey[]];
+
+/** Import field -> 0-based column index. Employee Number must be mapped. */
+export const columnMappingSchema = z
+  .partialRecord(z.enum(fieldKeys), z.number().int().min(0).max(255))
+  .refine((m) => m.employeeNo !== undefined, {
+    message: 'Employee Number must be mapped',
+    path: ['employeeNo'],
+  });
+export type ColumnMapping = z.infer<typeof columnMappingSchema>;
+
+/** `PUT /employee-imports/:id/mapping` */
+export const importMappingSchema = z.strictObject({
+  sheetName: z.string().min(1).max(200),
+  headerRow: z.number().int().min(1).max(1000),
+  mapping: columnMappingSchema,
+  dateFormat: z.enum(IMPORT_DATE_FORMATS),
+  version: z.number().int().min(1),
+});
+export type ImportMappingInput = z.infer<typeof importMappingSchema>;
+
+/** `POST /employee-imports/:id/cancel` */
+export const cancelImportSchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+export type CancelImportInput = z.infer<typeof cancelImportSchema>;
+
+const page = z.coerce.number().int().min(1).default(1);
+
+/** `GET /employee-imports` */
+export const listImportsQuerySchema = z.object({
+  page,
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+  status: z.enum(IMPORT_BATCH_STATUSES).optional(),
+});
+export type ListImportsQuery = z.infer<typeof listImportsQuerySchema>;
+
+/** `GET /employee-imports/:id/rows` */
+export const importRowsQuerySchema = z.object({
+  page,
+  pageSize: z.coerce.number().int().min(1).max(500).default(50),
+  status: z.enum(IMPORT_ROW_STATUSES).optional(),
+});
+export type ImportRowsQuery = z.infer<typeof importRowsQuerySchema>;
+
+const profileName = z.string().trim().min(1).max(120);
+
+/** `POST /import-mapping-profiles`: copies the mapping and header signature of a batch. */
+export const createMappingProfileSchema = z.strictObject({
+  name: profileName,
+  batchId: uuidSchema,
+});
+export type CreateMappingProfileInput = z.infer<typeof createMappingProfileSchema>;
+
+/** `PATCH /import-mapping-profiles/:id` */
+export const updateMappingProfileSchema = z
+  .strictObject({
+    name: profileName.optional(),
+    mapping: columnMappingSchema.optional(),
+    dateFormat: z.enum(IMPORT_DATE_FORMATS).optional(),
+    version: z.number().int().min(1),
+  })
+  .refine((v) => Object.keys(v).some((k) => k !== 'version'), { message: 'Nothing to update' });
+export type UpdateMappingProfileInput = z.infer<typeof updateMappingProfileSchema>;

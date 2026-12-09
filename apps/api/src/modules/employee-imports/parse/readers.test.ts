@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { EMPLOYEE_IMPORT_FIELDS } from '@careview/shared';
 import ExcelJS from 'exceljs';
-import { zipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import {
@@ -174,6 +174,37 @@ describe('readXlsx', () => {
     expect(bomb.length).toBeLessThan(1024 * 1024);
     expect(() => inspectXlsx(bomb)).toThrowError(/too large/);
     await expect(collect(bomb)).rejects.toMatchObject({ status: 422, code: 'FILE_REJECTED' });
+  });
+
+  it('rejects XML parts holding control bytes before ExcelJS parses them (CPU DoS)', async () => {
+    // A real workbook whose sharedStrings.xml is swapped for zeros: ExcelJS would spin on it.
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('S').addRow(['Employee Number', 'Last Name', 'First Name']);
+    const files = unzipSync(new Uint8Array(await wb.xlsx.writeBuffer()));
+    files['xl/sharedStrings.xml'] = new Uint8Array(4 * 1024 * 1024);
+    const crafted = Buffer.from(zipSync(files));
+    expect(crafted.length).toBeLessThan(64 * 1024);
+    const started = Date.now();
+    await expect(collect(crafted)).rejects.toMatchObject({
+      status: 422,
+      code: 'FILE_REJECTED',
+      message: expect.stringMatching(/not allowed/),
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+    // One stray control byte in a sheet is enough; tab, LF and CR are fine.
+    const sheetFiles = unzipSync(new Uint8Array(await wb.xlsx.writeBuffer()));
+    const sheet = new TextDecoder().decode(sheetFiles['xl/worksheets/sheet1.xml']);
+    sheetFiles['xl/worksheets/sheet1.xml'] = new TextEncoder().encode(
+      sheet.replace('<sheetData>', '<sheetData>\u0001'),
+    );
+    await expect(collect(Buffer.from(zipSync(sheetFiles)))).rejects.toMatchObject({
+      code: 'FILE_REJECTED',
+    });
+    const ok = unzipSync(new Uint8Array(await wb.xlsx.writeBuffer()));
+    ok['xl/worksheets/sheet1.xml'] = new TextEncoder().encode(
+      sheet.replace('<sheetData>', '<sheetData>\t\r\n'),
+    );
+    expect(await collect(Buffer.from(zipSync(ok)))).toHaveLength(1);
   });
 
   describe('lying size fields', () => {

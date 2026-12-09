@@ -126,3 +126,17 @@ export const EMPLOYEE_IMPORT_FIELDS: readonly ImportField[] = [
   f('tin', 'TIN', 'govIds', false, ['Tax ID', 'TIN No']),
   f('minimumWageEarner', 'Minimum Wage Earner', 'salary', false, ['MWE']),
 ];
+
+/** Row counts of a validated batch; `new` and `update` count only VALID and WARNING rows. */
+export interface ImportStats {
+  total: number;
+  valid: number;
+  warning: number;
+  invalid: number;
+  duplicate: number;
+  new: number;
+  update: number;
+}
+
+export const IMPORT_ROW_ACTIONS = ['CREATE', 'UPDATE', 'NONE'] as const;
+export type ImportRowAction = (typeof IMPORT_ROW_ACTIONS)[number];
