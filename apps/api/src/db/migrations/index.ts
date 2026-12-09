@@ -8,6 +8,7 @@ import * as m0006 from './0006-session-scope.ts';
 import * as m0007 from './0007-activation.ts';
 import * as m0008 from './0008-user-activated-at.ts';
 import * as m0009 from './0009-seed-company-settings.ts';
+import * as m0010 from './0010-audit-prev-hash-unique.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -32,4 +33,5 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0007, name: '0007-activation.ts' },
   { ...m0008, name: '0008-user-activated-at.ts' },
   { ...m0009, name: '0009-seed-company-settings.ts' },
+  { ...m0010, name: '0010-audit-prev-hash-unique.ts' },
 ];

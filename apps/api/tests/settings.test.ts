@@ -159,10 +159,11 @@ describe('company', () => {
     const text = JSON.stringify(row);
     expect(text).not.toContain(TIN_DIGITS);
     expect(text).not.toContain(TIN);
-    expect(text).not.toContain('11-2222222-3');
+    // Employer registration numbers belong to the company, not a person: visible in the audit.
+    expect(row.after).toMatchObject({ sssEmployerNo: '11-2222222-3' });
     expect(row.actor_user_id).toBe(admin.id);
-    expect(row.before).toMatchObject({ legalName: 'Company name not set', taxIdLast4: null });
-    expect(row.after).toMatchObject({ legalName: 'Audited Co', taxIdLast4: '9000', version: 2 });
+    expect(row.before).toMatchObject({ legalName: 'Company name not set', tinLast4: null });
+    expect(row.after).toMatchObject({ legalName: 'Audited Co', tinLast4: '9000', version: 2 });
     expect(await auditService.verifyChain()).toMatchObject({ ok: true });
   });
 });

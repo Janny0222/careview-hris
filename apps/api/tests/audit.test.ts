@@ -97,6 +97,20 @@ describe('audit log', () => {
     expect(await auditService.verifyChain()).toEqual({ ok: false, brokenAtId: String(r[2]?.id) });
   });
 
+  it('prev_hash fork rejected', async () => {
+    await auditService.record(entry({ resourceId: 'parent' }));
+    const [parent] = await rows();
+    // The migrator can insert directly: only the unique index stops a second row chained to the
+    // same predecessor.
+    await expect(
+      testSequelize.query(
+        `INSERT INTO audit.audit_logs (action, resource_type, correlation_id, prev_hash, hash)
+         VALUES ('user.created', 'user', 'fork', :prev, :hash)`,
+        { replacements: { prev: parent?.prev_hash, hash: 'f'.repeat(64) } },
+      ),
+    ).rejects.toMatchObject({ parent: { code: '23505' } });
+  });
+
   it('chain survives concurrent inserts', async () => {
     await Promise.all(
       Array.from({ length: 50 }, (_, i) => auditService.record(entry({ resourceId: `c${i}` }))),
