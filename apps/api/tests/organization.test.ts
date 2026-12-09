@@ -183,6 +183,29 @@ describe('organization records', () => {
     expect(await organizationService.resolveRef('branches', 'ILO')).toBeNull();
     expect(await organizationService.listActive('branches')).toEqual([]);
   });
+
+  it('resolveRefStrict reports AMBIGUOUS when two live records share a name, and code wins', async () => {
+    const a = (await createBranch('DUP1', { name: 'Shared Name' })).body.record;
+    const b = (await createBranch('DUP2', { name: 'Shared Name' })).body.record;
+    expect(await organizationService.resolveRefStrict('branches', 'shared name')).toEqual({
+      status: 'ambiguous',
+    });
+    expect(await organizationService.resolveRefStrict('branches', 'dup2')).toEqual({
+      status: 'found',
+      id: b.id,
+    });
+    expect(await organizationService.resolveRefStrict('branches', 'no such')).toEqual({
+      status: 'unknown',
+    });
+    await call(app, admin, 'POST', `/api/v1/org/branches/${b.id}/archive`, {
+      reason: 'Closed',
+      version: 1,
+    });
+    expect(await organizationService.resolveRefStrict('branches', 'Shared Name')).toEqual({
+      status: 'found',
+      id: a.id,
+    });
+  });
 });
 
 describe('Phase 3 settings', () => {

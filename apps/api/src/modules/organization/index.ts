@@ -4,4 +4,5 @@ export {
   organizationService,
   type OrganizationService,
   type OrgDto,
+  type OrgRefResult,
 } from './organization.service.ts';

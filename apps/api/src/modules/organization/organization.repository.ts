@@ -195,5 +195,21 @@ export const organizationRepository = {
     );
     return rows[0]?.id ?? null;
   },
+
+  /** Every live record whose code or name equals `value` (case-insensitive), flagged by code match. */
+  async lookupRef(
+    kind: OrgKind,
+    value: string,
+    transaction?: Transaction,
+  ): Promise<{ id: string; byCode: boolean }[]> {
+    const cfg = KIND_CONFIG[kind];
+    const rows = await sequelize.query<{ id: string; by_code: boolean }>(
+      `SELECT id, (upper(code) = upper(:v)) AS by_code FROM ${cfg.table}
+       WHERE archived_at IS NULL AND (upper(code) = upper(:v) OR upper(${cfg.nameCol}) = upper(:v))
+       ORDER BY id LIMIT 5`,
+      { replacements: { v: value.trim() }, type: QueryTypes.SELECT, ...tx(transaction) },
+    );
+    return rows.map((r) => ({ id: r.id, byCode: r.by_code }));
+  },
 };
 export type OrganizationRepository = typeof organizationRepository;

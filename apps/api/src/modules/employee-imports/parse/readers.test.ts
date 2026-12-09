@@ -1,0 +1,255 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { EMPLOYEE_IMPORT_FIELDS } from '@careview/shared';
+import ExcelJS from 'exceljs';
+import { zipSync } from 'fflate';
+import { describe, expect, it } from 'vitest';
+import {
+  FIXTURE_DATA_ROWS,
+  FIXTURE_EXPECTED,
+  FIXTURE_HEADER_ROW,
+  FIXTURE_SHEET,
+} from '../../../../tests/fixtures/employee-import-contract.ts';
+import { parseDateCell } from './dates.ts';
+import { buildErrorReport } from './error-report.ts';
+import { detectHeader, headerSignature } from './headers.ts';
+import { readCsv } from './read-csv.ts';
+import { inspectXlsx, readXlsx, type XlsxRow } from './read-xlsx.ts';
+import { buildTemplate } from './template.ts';
+import { FORMULA_NO_VALUE, cellToString } from './text.ts';
+import { parseEmployeeNoCell, parseGovId, parseMoney } from './values.ts';
+
+const fixture = readFileSync(
+  resolve(import.meta.dirname, '../../../../tests/fixtures/employee-import-50.xlsx'),
+);
+
+async function collect(buf: Buffer, maxRows = 1000): Promise<XlsxRow[]> {
+  const rows: XlsxRow[] = [];
+  for await (const r of readXlsx(buf, { maxRows })) rows.push(r);
+  return rows;
+}
+const col = (key: string) => EMPLOYEE_IMPORT_FIELDS.findIndex((f) => f.key === key);
+const dataRows = async () =>
+  (await collect(fixture)).filter(
+    (r) => r.sheetName === FIXTURE_SHEET && r.rowNo > FIXTURE_HEADER_ROW,
+  );
+
+describe('readXlsx', () => {
+  it('reads the 50-row fixture and finds the header on row 4', async () => {
+    const rows = await collect(fixture);
+    const sheets = [...new Set(rows.map((r) => r.sheetName))];
+    expect(sheets).toEqual(['Notes', FIXTURE_SHEET]);
+    // Blank rows are not emitted, so place each row at its sheet row number.
+    const text = (name: string) => {
+      const out: string[][] = [];
+      for (const r of rows.filter((x) => x.sheetName === name))
+        out[r.rowNo - 1] = r.cells.map(cellToString);
+      return Array.from(out, (r) => r ?? []);
+    };
+    const found = detectHeader(sheets.map((name) => ({ name, rows: text(name) })));
+    expect(found).toMatchObject({ sheetName: FIXTURE_SHEET, headerRow: FIXTURE_HEADER_ROW });
+    expect(found?.mapping.employeeNo).toBe(0);
+    expect(found?.confidence.employeeNo).toBe(1);
+    expect(await dataRows()).toHaveLength(FIXTURE_DATA_ROWS);
+  });
+
+  it('keeps employee number types, formats and the specified edge cells', async () => {
+    const data = await dataRows();
+    const no = (i: number) => data[i - 1]!;
+    expect(no(1).cells[0]).toBe(1);
+    expect(no(1).numFmts[0]).toBe('0000');
+    expect(
+      parseEmployeeNoCell(no(1).cells[0]!, { numFmt: no(1).numFmts[0], padLength: 0 }),
+    ).toEqual({ value: '0001' });
+    expect(no(4).cells[0]).toBe('0004');
+    expect(no(4).cells[col('dateHired')]).toBeInstanceOf(Date);
+    expect(no(5).cells[col('dateHired')]).toBe('2022-07-01');
+    expect(no(6).cells[col('lastName')]).toBe('  Peña  ');
+    expect(no(37).cells[0]).toBe(37);
+    expect(no(39).cells.slice(1, col('salaryRate'))).toEqual(
+      Array(col('salaryRate') - 1).fill(null),
+    );
+  });
+
+  it('matches the exact expected cell-level issue counts', async () => {
+    const data = await dataRows();
+    const issues: Record<number, string[]> = {};
+    const add = (n: number, c: string) => (issues[n] ??= []).push(c);
+    data.forEach((r, idx) => {
+      const n = idx + 1;
+      const get = (k: string) => r.cells[col(k)] ?? null;
+      if (n <= 38 || n >= 43) {
+        for (const k of ['lastName', 'firstName', 'dateHired', 'salaryRate']) {
+          if (cellToString(get(k)) === '') add(n, 'REQUIRED');
+        }
+      }
+      const hired = get('dateHired');
+      if (hired !== null && !parseDateCell(hired, { date1904: false, textFormat: 'DMY' }).ok) {
+        add(n, 'INVALID_DATE');
+      }
+      if (get('salaryRate') !== null && !parseMoney(get('salaryRate')).ok) add(n, 'INVALID_MONEY');
+      if (get('sss') !== null && !parseGovId('sss', get('sss')).ok) add(n, 'INVALID_GOV_ID');
+      const emp = parseEmployeeNoCell(r.cells[0]!, { numFmt: r.numFmts[0], padLength: 0 });
+      if (emp.warning) add(n, emp.warning);
+    });
+    expect(issues).toEqual({
+      37: ['NUMERIC_EMPLOYEE_NO'],
+      38: ['NUMERIC_EMPLOYEE_NO'],
+      43: ['REQUIRED'],
+      45: ['INVALID_DATE'],
+      46: ['INVALID_MONEY'],
+      47: ['REQUIRED'],
+    });
+    const c = FIXTURE_EXPECTED.counts;
+    expect(c.valid + c.warning + c.invalid).toBe(c.total);
+    // The remaining invalid rows are duplicates, which validation (Task 8) detects.
+    expect(data.filter((r) => String(r.cells[0]) === '0049')).toHaveLength(2);
+    expect(data[47]!.cells[col('sss')]).toBe('34-1234567-8');
+    expect(new Set(data.slice(0, 36).map((r) => String(r.cells[col('sss')]))).size).toBe(36);
+  });
+
+  it('reads a 1904-date workbook as 2024-01-01', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.properties.date1904 = true;
+    wb.addWorksheet('S').addRow([new Date(Date.UTC(2024, 0, 1)), 43830]);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    const info = inspectXlsx(buf);
+    expect(info.date1904).toBe(true);
+    const [row] = await collect(buf);
+    const opts = { date1904: info.date1904, textFormat: 'ISO' } as const;
+    expect(parseDateCell(row!.cells[0]!, opts)).toEqual({ ok: true, date: '2024-01-01' });
+    expect(parseDateCell(row!.cells[1]!, opts)).toEqual({ ok: true, date: '2024-01-01' });
+  });
+
+  it('reports a formula without a cached result as FORMULA_NO_VALUE', async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.addWorksheet('S').addRow([{ formula: '1+2' }, { formula: '1+2', result: 3 }]);
+    const [row] = await collect(Buffer.from(await wb.xlsx.writeBuffer()));
+    expect(row!.cells).toEqual([FORMULA_NO_VALUE, 3]);
+  });
+
+  it('rejects a file over the row limit and a zip bomb', async () => {
+    await expect(collect(fixture, 10)).rejects.toMatchObject({
+      status: 422,
+      code: 'FILE_REJECTED',
+    });
+    const bomb = Buffer.from(zipSync({ 'xl/big.bin': new Uint8Array(101 * 1024 * 1024) }));
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    expect(inspectXlsx(bomb).uncompressedBytes).toBeGreaterThan(100 * 1024 * 1024);
+    await expect(collect(bomb)).rejects.toMatchObject({ status: 422, code: 'FILE_REJECTED' });
+  });
+
+  it('rejects something that is not a workbook', async () => {
+    await expect(collect(Buffer.from('not a zip'))).rejects.toMatchObject({
+      code: 'FILE_REJECTED',
+    });
+  });
+});
+
+describe('readCsv', () => {
+  it('csv with BOM parses; cp1252 bytes rejected', () => {
+    const rows = readCsv(Buffer.from('﻿Employee Number,Last Name\n0007,Peña', 'utf8'), 100);
+    expect(rows[0]![0]).toBe('Employee Number');
+    expect(rows[1]).toEqual(['0007', 'Peña']);
+    const cp1252 = Buffer.from([...Buffer.from('0007,Pe'), 0xf1, ...Buffer.from('a')]);
+    expect(() => readCsv(cp1252, 100)).toThrowError(/Save the file as CSV UTF-8/);
+    expect(() => readCsv(cp1252, 100)).toThrowError(
+      expect.objectContaining({ status: 422, code: 'FILE_REJECTED' }),
+    );
+  });
+  it('keeps leading zeros and enforces the row limit', () => {
+    expect(readCsv(Buffer.from('a\n0007\n'), 10)[1]).toEqual(['0007']);
+    expect(() => readCsv(Buffer.from('a\n1\n2\n3\n'), 2)).toThrowError(/more than 2 rows/);
+  });
+});
+
+describe('headers', () => {
+  it('matches aliases and builds a stable signature', () => {
+    const d = detectHeader([
+      { name: 'S', rows: [['Emp No', 'Surname', 'Given Name', 'Hire Date']] },
+    ]);
+    expect(d?.mapping).toMatchObject({ employeeNo: 0, lastName: 1, firstName: 2, dateHired: 3 });
+    expect(d?.confidence.employeeNo).toBe(0.8);
+    expect(detectHeader([{ name: 'S', rows: [['Foo', 'Bar']] }])).toBeNull();
+    expect(headerSignature(['Emp No', 'Last Name'])).toBe(
+      headerSignature(['emp no ', 'LAST-NAME']),
+    );
+    expect(headerSignature(['a'])).not.toBe(headerSignature(['b']));
+  });
+  it('maps the other employee number aliases', () => {
+    for (const alias of ['Employee ID', 'ID No.']) {
+      const d = detectHeader([{ name: 'S', rows: [[alias, 'Last Name', 'First Name']] }]);
+      expect(d?.mapping.employeeNo).toBe(0);
+    }
+  });
+  it('a tie goes to the first row', () => {
+    const row = ['Employee Number', 'Last Name', 'First Name'];
+    expect(detectHeader([{ name: 'S', rows: [['x'], row, row] }])?.headerRow).toBe(2);
+  });
+});
+
+describe('error report and template', () => {
+  it('escapes formulas and writes no formula cells', async () => {
+    const buf = await buildErrorReport(
+      ['Employee Number', 'Last Name'],
+      [
+        {
+          rowNo: 47,
+          cells: ['0047', '=1+2'],
+          status: 'INVALID',
+          codes: ['REQUIRED'],
+          messages: ['=cmd|x'],
+        },
+      ],
+    );
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    const ws = wb.worksheets[0]!;
+    expect(ws.getRow(1).values).toEqual([
+      undefined,
+      'Employee Number',
+      'Last Name',
+      'Row',
+      'Status',
+      'Error Codes',
+      'Messages',
+    ]);
+    expect(ws.getCell(2, 2).text).toBe("'=1+2");
+    expect(ws.getCell(2, 4).text).toBe('INVALID');
+    expect(ws.getCell(2, 5).text).toBe('REQUIRED');
+    expect(ws.getCell(2, 6).text).toBe("'=cmd|x");
+    ws.eachRow((row) =>
+      row.eachCell((c) => {
+        const v = c.value;
+        expect(typeof v === 'object' && v !== null && 'formula' in v).toBe(false);
+      }),
+    );
+  });
+
+  it('builds a template that the header detector maps in full', async () => {
+    const buf = await buildTemplate({
+      branch: ['BR-A'],
+      department: ['DEP-ADM'],
+      position: [],
+      costCenter: ['CC-100'],
+      employmentType: ['REG'],
+    });
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    expect(wb.worksheets.map((w) => w.name)).toEqual(['Instructions', 'Employees', 'Lists']);
+    const emp = wb.getWorksheet('Employees')!;
+    expect(wb.getWorksheet('Lists')!.state).toBe('hidden');
+    expect(emp.views[0]).toMatchObject({ state: 'frozen', ySplit: 1 });
+    expect(emp.getCell(2, 1).numFmt).toBe('@');
+    expect(emp.getCell(2, col('branch') + 1).dataValidation.formulae?.[0]).toBe('Lists!$A$2:$A$2');
+    expect(emp.getCell(2, col('position') + 1).dataValidation?.type).toBeUndefined();
+    const header = (emp.getRow(1).values as unknown[]).slice(1).map(String);
+    const d = detectHeader([{ name: 'Employees', rows: [header] }]);
+    expect(Object.keys(d!.mapping)).toHaveLength(EMPLOYEE_IMPORT_FIELDS.length);
+    let withData = 0;
+    emp.eachRow((row, n) => {
+      if (n > 1) row.eachCell((c) => c.value !== null && c.value !== undefined && withData++);
+    });
+    expect(withData).toBe(0);
+  });
+});

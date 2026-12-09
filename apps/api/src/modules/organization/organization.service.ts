@@ -13,6 +13,10 @@ import {
 
 export type { OrgDto };
 
+/** Outcome of resolving an import reference: names are not unique, so it may be ambiguous. */
+export type OrgRefResult =
+  { status: 'found'; id: string } | { status: 'unknown' } | { status: 'ambiguous' };
+
 const RESOURCE_TYPES: Record<OrgKind, string> = {
   branches: 'branch',
   departments: 'department',
@@ -83,6 +87,23 @@ export function createOrganizationService(
     /** The id of the active record whose code or name matches (case-insensitive), else null. */
     resolveRef(kind: OrgKind, codeOrName: string, t?: Transaction): Promise<string | null> {
       return repo.resolveRef(kind, codeOrName, t);
+    },
+
+    /**
+     * Resolve a code or name for imports. A code is unique and wins; a name matching two or more
+     * live records is `ambiguous` (never silently picked).
+     */
+    async resolveRefStrict(
+      kind: OrgKind,
+      codeOrName: string,
+      t?: Transaction,
+    ): Promise<OrgRefResult> {
+      const hits = await repo.lookupRef(kind, codeOrName, t);
+      const byCode = hits.filter((h) => h.byCode);
+      const pool = byCode.length > 0 ? byCode : hits;
+      if (pool.length === 0) return { status: 'unknown' };
+      if (pool.length > 1) return { status: 'ambiguous' };
+      return { status: 'found', id: pool[0]!.id };
     },
 
     async create(
