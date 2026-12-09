@@ -92,3 +92,34 @@ describe('parseEnv', () => {
     expect(requireEnv(parseEnv(base), 'DATABASE_URL_MIGRATOR')).toBe(base.DATABASE_URL_MIGRATOR);
   });
 });
+
+describe('production image environment', () => {
+  it('migrate (app env example + Dockerfile ENV only) passes env validation', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const kv = (text: string, re: RegExp) =>
+      Object.fromEntries(
+        text
+          .split('\n')
+          .map((l) => re.exec(l))
+          .filter((m): m is RegExpExecArray => m !== null)
+          .map((m) => [m[1]!, m[2]!]),
+      );
+    const example = kv(
+      read('../../../../infrastructure/compose/.env.production.app.example'),
+      /^([A-Z_]+)=(.*)$/,
+    );
+    const docker = kv(
+      read('../../../../infrastructure/docker/api.Dockerfile'),
+      /^ENV ([A-Z_]+)=(.*)$/,
+    );
+    const env = {
+      ...example,
+      ...docker,
+      DATA_ENCRYPTION_KEY: base.DATA_ENCRYPTION_KEY,
+      JWT_SECRET: base.JWT_SECRET,
+    };
+    expect(() => parseEnv(env)).not.toThrow();
+    expect(docker.FILE_STORAGE_DIR).toBe('/var/lib/careview/files');
+  });
+});

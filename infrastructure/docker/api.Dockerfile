@@ -23,6 +23,8 @@ RUN pnpm --filter @careview/api build \
 
 FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
+# Every entrypoint (migrate, api, worker, CLIs) validates env on load; production requires this.
+ENV FILE_STORAGE_DIR=/var/lib/careview/files
 WORKDIR /app
 # Root-owned and read-only to the runtime user.
 COPY --from=build /out/package.json ./package.json
