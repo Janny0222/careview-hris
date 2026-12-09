@@ -40,7 +40,23 @@ const timezoneSchema = z.string().transform((tz, ctx) => {
   }
 });
 
-/** The settings Phase 2 allows, each with its own value schema. Unknown keys are rejected. */
+/** An employee-number pattern: empty turns the check off; otherwise it must compile. */
+const employeeNumberPatternSchema = z
+  .string()
+  .max(200)
+  .refine(
+    (p) => {
+      try {
+        new RegExp('^(?:' + p + ')$', 'u');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Not a valid regular expression' },
+  );
+
+/** The settings the API allows, each with its own value schema. Unknown keys are rejected. */
 export const SETTING_VALUE_SCHEMAS = {
   'app.timezone': timezoneSchema,
   'app.currency': z.literal('PHP'),
@@ -48,6 +64,8 @@ export const SETTING_VALUE_SCHEMAS = {
   'payslip.certifierTitle': z.string().max(120),
   'payslip.acknowledgementText': z.string().max(1000),
   'payslip.formCode': z.string().max(40),
+  'employee.numberPattern': employeeNumberPatternSchema,
+  'import.employeeNoPadLength': z.number().int().min(0).max(20),
 } as const;
 export type SettingKey = keyof typeof SETTING_VALUE_SCHEMAS;
 export const SETTING_KEYS = Object.keys(SETTING_VALUE_SCHEMAS) as SettingKey[];

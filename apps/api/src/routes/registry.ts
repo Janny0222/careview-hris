@@ -1,7 +1,12 @@
 import type { PermissionKey } from '@careview/shared';
 import {
   activateSchema,
+  archiveOrgSchema,
   auditListQuerySchema,
+  listOrgQuerySchema,
+  orgCreateDocsSchema,
+  orgKindSchema,
+  orgUpdateDocsSchema,
   loginRequestSchema,
   assignRolesSchema,
   createUserSchema,
@@ -23,6 +28,8 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const idParam = z.object({ id: z.uuid() });
 const settingKeyParam = z.object({ key: settingKeySchema });
+const orgKindParam = z.object({ kind: orgKindSchema });
+const orgRecordParams = z.object({ kind: orgKindSchema, id: z.uuid() });
 
 export interface RouteRef {
   method: HttpMethod;
@@ -243,6 +250,51 @@ export const routeRegistry: readonly RouteSpec[] = [
         "The value is validated against the key's own schema; 409 VERSION_CONFLICT when stale.",
       params: settingKeyParam,
       body: updateSettingSchema,
+    },
+  },
+
+  // Organization master data. An unknown :kind is 404.
+  {
+    method: 'GET',
+    path: '/api/v1/org/:kind',
+    permission: 'org:read',
+    docs: {
+      summary: 'List branches, departments, positions, cost centers or employment types',
+      params: orgKindParam,
+      query: listOrgQuerySchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/org/:kind',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Create an organization record',
+      description: 'The body depends on :kind. 409 CONFLICT when the code is already in use.',
+      params: orgKindParam,
+      body: orgCreateDocsSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/org/:kind/:id',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Update an organization record (optimistic version check)',
+      description: 'The body depends on :kind. 409 VERSION_CONFLICT when the version is stale.',
+      params: orgRecordParams,
+      body: orgUpdateDocsSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/org/:kind/:id/archive',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Archive an organization record; its code can then be reused',
+      params: orgRecordParams,
+      body: archiveOrgSchema,
     },
   },
 

@@ -39,6 +39,11 @@ function mountedRoutes(app: Express): string[] {
   return out;
 }
 
+/** Fills route params: `:kind` with a real collection, `:id` / `:docId` with the target uuid. */
+function fillParams(path: string, targetId: string): string {
+  return path.replace(':kind', 'branches').replace(/:(id|docId)/g, targetId);
+}
+
 const key = (r: { method: string; path: string }) => `${r.method} ${r.path}`;
 
 describe('route registry', () => {
@@ -103,7 +108,7 @@ describe('permission matrix', () => {
     async ({ method, path, permission, role, holds }) => {
       // A fresh session per call: logout and session revokes end the caller's session.
       const actor = await actorWith([role as RoleCode]);
-      const res = await call(app, actor, method, path.replace(':id', targetId), {});
+      const res = await call(app, actor, method, fillParams(path, targetId), {});
       if (holds) {
         expect(res.status, JSON.stringify(res.body)).not.toBe(403);
         expect(res.status).toBeLessThan(500);

@@ -5,6 +5,7 @@ import {
   updateSettingSchema,
 } from '@careview/validation';
 import type { Request, RequestHandler } from 'express';
+import type { ZodType } from 'zod';
 import { getAuditContext } from '../../middleware/audit-context.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { parseOrThrow } from '../../utils/validate.ts';
@@ -38,7 +39,7 @@ export function settingsController(service: SettingsService) {
   const updateSetting: RequestHandler = async (req, res) => {
     const key = parseOrThrow(settingKeySchema, req.params.key);
     const { value, version } = parseOrThrow(updateSettingSchema, req.body);
-    const checked = parseOrThrow(SETTING_VALUE_SCHEMAS[key], value);
+    const checked = parseOrThrow<unknown>(SETTING_VALUE_SCHEMAS[key] as ZodType, value);
     res.json({
       setting: await service.updateSetting(actorId(req), key, checked, version, meta(req)),
     });

@@ -15,8 +15,12 @@ describe('default role permissions', () => {
       Object.keys(PERMISSIONS).sort(),
     );
   });
-  it('gives EMPLOYEE none', () => {
-    expect(DEFAULT_ROLE_PERMISSIONS.EMPLOYEE).toEqual([]);
+  it('gives EMPLOYEE only self:read', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.EMPLOYEE).toEqual(['self:read']);
+  });
+  it('keeps BOOKKEEPER out of the full employee records', () => {
+    expect(DEFAULT_ROLE_PERMISSIONS.BOOKKEEPER).not.toContain('employee:read:all');
+    expect(DEFAULT_ROLE_PERMISSIONS.BOOKKEEPER).toContain('employee:read:directory');
   });
   it('privileged roles are the first three', () => {
     expect(PRIVILEGED_ROLES).toEqual(['SUPER_ADMIN', 'PAYROLL_OFFICER', 'BOOKKEEPER']);
