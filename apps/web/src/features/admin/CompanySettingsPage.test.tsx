@@ -20,6 +20,21 @@ const company = {
   version: 3,
 };
 
+const FOUR_DIGITS = String.raw`^\d{4}$`;
+
+const numberSettings = [
+  { key: 'employee.numberPattern', value: '', version: 2 },
+  { key: 'import.employeeNoPadLength', value: 0, version: 1 },
+];
+
+function mockNumberSettingsApi(put: Parameters<typeof http.put>[1]) {
+  server.use(
+    http.get('/api/v1/company', () => HttpResponse.json({ company })),
+    http.get('/api/v1/settings', () => HttpResponse.json({ data: numberSettings })),
+    http.put('/api/v1/settings/:key', put),
+  );
+}
+
 function mockCompanyApi(put: Parameters<typeof http.put>[1]) {
   server.use(
     http.get('/api/v1/company', () => HttpResponse.json({ company })),
@@ -77,6 +92,71 @@ describe('CompanySettingsPage', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Someone else changed this. Reload to see the latest.');
     expect(within(alert).getByRole('button', { name: 'Reload' })).toBeInTheDocument();
+  });
+
+  it('saves the employee number pattern with its version', async () => {
+    const calls: { key: string; body: unknown }[] = [];
+    mockNumberSettingsApi(async ({ request, params }) => {
+      const body = await request.json();
+      calls.push({ key: String(params.key), body });
+      return HttpResponse.json({
+        setting: { key: params.key, value: (body as { value: unknown }).value, version: 3 },
+      });
+    });
+    await renderPage();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByLabelText('Employee number pattern'));
+    await user.paste(FOUR_DIGITS);
+    await user.click(screen.getByRole('button', { name: 'Save employee number settings' }));
+
+    await screen.findByText('Employee number settings saved');
+    expect(calls).toEqual([
+      { key: 'employee.numberPattern', body: { value: FOUR_DIGITS, version: 2 } },
+    ]);
+  });
+
+  it('shows the server message when the pattern is rejected', async () => {
+    mockNumberSettingsApi(() =>
+      HttpResponse.json(
+        {
+          error: {
+            code: 'VALIDATION_FAILED',
+            message: 'Not a valid regular expression',
+            correlationId: 'c',
+          },
+        },
+        { status: 400 },
+      ),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByLabelText('Employee number pattern'));
+    await user.paste(FOUR_DIGITS);
+    await user.click(screen.getByRole('button', { name: 'Save employee number settings' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not a valid regular expression');
+  });
+
+  it('checks the pattern and pad length before calling the API', async () => {
+    let puts = 0;
+    mockNumberSettingsApi(() => {
+      puts += 1;
+      return HttpResponse.json({});
+    });
+    await renderPage();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByLabelText('Employee number pattern'));
+    await user.paste('(');
+    await user.clear(screen.getByLabelText('Import zero-pad length'));
+    await user.type(screen.getByLabelText('Import zero-pad length'), '25');
+    await user.click(screen.getByRole('button', { name: 'Save employee number settings' }));
+
+    expect(await screen.findByText(/valid regular expression/)).toBeInTheDocument();
+    expect(screen.getByText('Enter a whole number from 0 to 20.')).toBeInTheDocument();
+    expect(puts).toBe(0);
   });
 
   it('lists settings for editing', async () => {

@@ -38,6 +38,7 @@ const CompanySettingsPage = lazyPage(
   () => import('@/features/admin/CompanySettingsPage'),
   'CompanySettingsPage',
 );
+const OrgPage = lazyPage(() => import('@/features/org/OrgPage'), 'OrgPage');
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -112,6 +113,13 @@ const pages: RouteObject[] = [
               <RequirePermission permission="company:read">
                 {inShell(<CompanySettingsPage />)}
               </RequirePermission>
+            ),
+          },
+          { path: '/hr/org', element: <Navigate to="/hr/org/branches" replace /> },
+          {
+            path: '/hr/org/:kind',
+            element: (
+              <RequirePermission permission="org:read">{inShell(<OrgPage />)}</RequirePermission>
             ),
           },
           {

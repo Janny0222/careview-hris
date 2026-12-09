@@ -1,3 +1,4 @@
+import { SETTING_VALUE_SCHEMAS } from '@careview/validation';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
@@ -58,7 +59,10 @@ const companySchema = z.object({
   tin: z
     .string()
     .trim()
-    .refine((v) => v === '' || /^\d{9,12}$/.test(v.replace(/\D/g, '')), 'A TIN has 9 to 12 digits.'),
+    .refine(
+      (v) => v === '' || /^\d{9,12}$/.test(v.replace(/\D/g, '')),
+      'A TIN has 9 to 12 digits.',
+    ),
   sssEmployerNo: optionalText(40),
   philhealthEmployerNo: optionalText(40),
   pagibigEmployerNo: optionalText(40),
@@ -199,7 +203,10 @@ function CompanySection() {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} noValidate className="grid gap-4">
           {conflict ? (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-sm border border-warning/50 bg-warning-soft px-3 py-2 text-[13px] text-warning-text">
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 rounded-sm border border-warning/50 bg-warning-soft px-3 py-2 text-[13px] text-warning-text"
+            >
               <span>{CONFLICT_MESSAGE}</span>
               <Button type="button" size="sm" variant="outline" onClick={() => void reload()}>
                 Reload
@@ -208,7 +215,11 @@ function CompanySection() {
           ) : update.error ? (
             <FormAlert>{toApiError(update.error).message}</FormAlert>
           ) : null}
-          {notice ? <p role="status" className="text-[13px] text-text-muted">{notice}</p> : null}
+          {notice ? (
+            <p role="status" className="text-[13px] text-text-muted">
+              {notice}
+            </p>
+          ) : null}
           <div className="grid gap-4 md:grid-cols-2">
             <TextField form={form} name="legalName" label="Legal name" disabled={!canEdit} />
             <TextField form={form} name="tradeName" label="Trade name" disabled={!canEdit} />
@@ -227,7 +238,12 @@ function CompanySection() {
               }
             />
             <TextField form={form} name="rdoCode" label="RDO code" disabled={!canEdit} />
-            <TextField form={form} name="sssEmployerNo" label="SSS employer no." disabled={!canEdit} />
+            <TextField
+              form={form}
+              name="sssEmployerNo"
+              label="SSS employer no."
+              disabled={!canEdit}
+            />
             <TextField
               form={form}
               name="philhealthEmployerNo"
@@ -360,6 +376,167 @@ function EditSettingDialog({
   );
 }
 
+const PATTERN_KEY = 'employee.numberPattern';
+const PAD_KEY = 'import.employeeNoPadLength';
+/** Edited in their own section, so the generic table leaves them out. */
+const DEDICATED_KEYS: readonly string[] = [PATTERN_KEY, PAD_KEY];
+
+function EmployeeNumberForm({
+  pattern,
+  pad,
+  canEdit,
+}: {
+  pattern: SettingDto;
+  pad: SettingDto;
+  canEdit: boolean;
+}) {
+  const queryClient = useQueryClient();
+  const update = useUpdateSetting();
+  const [patternValue, setPatternValue] = useState(() => displayValue(pattern.value));
+  const [padValue, setPadValue] = useState(() => String(pad.value ?? 0));
+  const [errors, setErrors] = useState<{ pattern?: string; pad?: string }>({});
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function save() {
+    setNotice(null);
+    setServerError(null);
+    const nextPattern = patternValue.trim();
+    const patternResult = SETTING_VALUE_SCHEMAS[PATTERN_KEY].safeParse(nextPattern);
+    const padText = padValue.trim();
+    const padResult = SETTING_VALUE_SCHEMAS[PAD_KEY].safeParse(
+      /^\d+$/.test(padText) ? Number(padText) : NaN,
+    );
+    const next = {
+      pattern: patternResult.success
+        ? undefined
+        : 'Enter a valid regular expression, or leave it empty.',
+      pad: padResult.success ? undefined : 'Enter a whole number from 0 to 20.',
+    };
+    setErrors(next);
+    if (next.pattern || next.pad) return;
+
+    const changes: { setting: SettingDto; value: string | number }[] = [];
+    if (nextPattern !== pattern.value) changes.push({ setting: pattern, value: nextPattern });
+    if (padResult.success && padResult.data !== pad.value) {
+      changes.push({ setting: pad, value: padResult.data });
+    }
+    if (changes.length === 0) {
+      setNotice('No changes to save.');
+      return;
+    }
+    try {
+      for (const { setting, value } of changes) {
+        await update.mutateAsync({ key: setting.key, value, version: setting.version });
+      }
+      toast.success('Employee number settings saved');
+    } catch (error) {
+      const err = toApiError(error);
+      setServerError(err.code === 'VERSION_CONFLICT' ? CONFLICT_MESSAGE : err.message);
+      if (err.code === 'VERSION_CONFLICT') {
+        void queryClient.invalidateQueries({ queryKey: ['settings'] });
+      }
+    }
+  }
+
+  return (
+    <form
+      noValidate
+      className="grid gap-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      {serverError ? <FormAlert>{serverError}</FormAlert> : null}
+      {notice ? (
+        <p role="status" className="text-[13px] text-text-muted">
+          {notice}
+        </p>
+      ) : null}
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-2">
+          <Label htmlFor="employee-number-pattern">Employee number pattern</Label>
+          <Input
+            id="employee-number-pattern"
+            className="mono"
+            disabled={!canEdit}
+            value={patternValue}
+            aria-invalid={errors.pattern ? true : undefined}
+            aria-describedby="employee-number-pattern-help"
+            onChange={(e) => setPatternValue(e.target.value)}
+          />
+          <p id="employee-number-pattern-help" className="text-[13px] text-text-muted">
+            A regular expression every employee number must match in full, for example{' '}
+            <span className="mono">{String.raw`^\d{4}$`}</span>. Leave empty to accept any number.
+            Leading zeros are always kept.
+          </p>
+          {errors.pattern ? (
+            <p role="alert" className="text-[13px] text-destructive">
+              {errors.pattern}
+            </p>
+          ) : null}
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="import-pad-length">Import zero-pad length</Label>
+          <Input
+            id="import-pad-length"
+            inputMode="numeric"
+            disabled={!canEdit}
+            value={padValue}
+            aria-invalid={errors.pad ? true : undefined}
+            aria-describedby="import-pad-length-help"
+            onChange={(e) => setPadValue(e.target.value)}
+          />
+          <p id="import-pad-length-help" className="text-[13px] text-text-muted">
+            Imported numeric employee numbers are padded with leading zeros to this length. 0 leaves
+            them as they are and flags them for review.
+          </p>
+          {errors.pad ? (
+            <p role="alert" className="text-[13px] text-destructive">
+              {errors.pad}
+            </p>
+          ) : null}
+        </div>
+      </div>
+      {canEdit ? (
+        <div className="flex justify-end">
+          <Button type="submit" disabled={update.isPending}>
+            Save employee number settings
+          </Button>
+        </div>
+      ) : null}
+    </form>
+  );
+}
+
+function EmployeeNumberSection() {
+  const settings = useSettings();
+  const canEdit = usePermission('settings:update');
+  const pattern = settings.data?.find((s) => s.key === PATTERN_KEY);
+  const pad = settings.data?.find((s) => s.key === PAD_KEY);
+  return (
+    <section aria-labelledby="employee-numbers-heading" className="rounded-xl border bg-card p-5">
+      <h2 id="employee-numbers-heading" className="mb-4 text-lg font-semibold">
+        Employee numbers
+      </h2>
+      {settings.isPending ? (
+        <InlineLoader label="Loading employee number settings" />
+      ) : settings.isError ? (
+        <FormAlert>{toApiError(settings.error).message}</FormAlert>
+      ) : pattern && pad ? (
+        <EmployeeNumberForm
+          key={`${pattern.version}:${pad.version}`}
+          pattern={pattern}
+          pad={pad}
+          canEdit={canEdit}
+        />
+      ) : (
+        <EmptyState title="Employee number settings are not available" />
+      )}
+    </section>
+  );
+}
 
 function SettingsSection() {
   const settings = useSettings();
@@ -375,7 +552,7 @@ function SettingsSection() {
         <InlineLoader label="Loading settings" />
       ) : settings.isError ? (
         <FormAlert>{toApiError(settings.error).message}</FormAlert>
-      ) : settings.data.length === 0 ? (
+      ) : settings.data.filter((s) => !DEDICATED_KEYS.includes(s.key)).length === 0 ? (
         <EmptyState title="No settings yet" />
       ) : (
         <div className="overflow-hidden rounded-md border">
@@ -392,29 +569,31 @@ function SettingsSection() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {settings.data.map((s) => (
-                <TableRow key={s.key}>
-                  <TableCell>
-                    <span className="block font-medium">{SETTING_LABELS[s.key] ?? s.key}</span>
-                    <span className="mono block text-xs text-text-faint">{s.key}</span>
-                  </TableCell>
-                  <TableCell className="max-w-md truncate" title={displayValue(s.value)}>
-                    {displayValue(s.value) || <span className="text-text-faint">Not set</span>}
-                  </TableCell>
-                  {canEdit ? (
-                    <TableCell className="w-12 text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Edit ${SETTING_LABELS[s.key] ?? s.key}`}
-                        onClick={() => setEditing(s)}
-                      >
-                        <Pencil aria-hidden="true" />
-                      </Button>
+              {settings.data
+                .filter((s) => !DEDICATED_KEYS.includes(s.key))
+                .map((s) => (
+                  <TableRow key={s.key}>
+                    <TableCell>
+                      <span className="block font-medium">{SETTING_LABELS[s.key] ?? s.key}</span>
+                      <span className="mono block text-xs text-text-faint">{s.key}</span>
                     </TableCell>
-                  ) : null}
-                </TableRow>
-              ))}
+                    <TableCell className="max-w-md truncate" title={displayValue(s.value)}>
+                      {displayValue(s.value) || <span className="text-text-faint">Not set</span>}
+                    </TableCell>
+                    {canEdit ? (
+                      <TableCell className="w-12 text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${SETTING_LABELS[s.key] ?? s.key}`}
+                          onClick={() => setEditing(s)}
+                        >
+                          <Pencil aria-hidden="true" />
+                        </Button>
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                ))}
             </TableBody>
           </Table>
         </div>
@@ -434,6 +613,7 @@ export function CompanySettingsPage() {
       />
       <div className="grid gap-6">
         <CompanySection />
+        {canReadSettings ? <EmployeeNumberSection /> : null}
         {canReadSettings ? <SettingsSection /> : null}
       </div>
     </>

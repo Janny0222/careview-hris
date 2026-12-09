@@ -14,5 +14,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     restoreMocks: true,
+    // A test's first lazy route pays a cold transform; under the root parallel run that can pass 5 s.
+    testTimeout: 15000,
   },
 });
