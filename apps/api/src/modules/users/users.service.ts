@@ -65,12 +65,19 @@ const notFound = () => new AppError(404, 'NOT_FOUND', 'User not found');
 const invalidToken = () =>
   new AppError(400, 'INVALID_TOKEN', 'This activation link is invalid or has expired');
 
-/** Maps unique violations (email, employee_id) to 409 CONFLICT and an unknown employee to 400. */
-function conflictOnUnique(err: unknown): never {
+/** The foreign key from `users.employee_id` to `employees` (migration 0013). */
+const USERS_EMPLOYEE_FK = 'users_employee_id_fk';
+
+/**
+ * Maps unique violations (email, employee_id) to 409 CONFLICT, and a violation of the
+ * `users.employee_id` foreign key (an unknown employee) to 400. Any other error is rethrown.
+ */
+export function conflictOnUnique(err: unknown): never {
   if (err instanceof ForeignKeyConstraintError) {
-    throw new AppError(400, 'VALIDATION_FAILED', 'The linked employee does not exist', {
-      field: 'employeeId',
-    });
+    const constraint = err.index ?? (err.parent as { constraint?: string }).constraint;
+    if (constraint === USERS_EMPLOYEE_FK) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Employee not found', { field: 'employeeId' });
+    }
   }
   if (err instanceof UniqueConstraintError) {
     const field = Object.keys(err.fields ?? {}).includes('employee_id') ? 'employeeId' : 'email';

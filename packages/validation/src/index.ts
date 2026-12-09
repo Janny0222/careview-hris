@@ -4,3 +4,4 @@ export * from './users.ts';
 export * from './settings.ts';
 export * from './org.ts';
 export * from './audit.ts';
+export * from './employees.ts';

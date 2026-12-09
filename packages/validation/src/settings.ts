@@ -40,14 +40,25 @@ const timezoneSchema = z.string().transform((tz, ctx) => {
   }
 });
 
-/** An employee-number pattern: empty turns the check off; otherwise it must compile. */
+/**
+ * Compiles the `employee.numberPattern` setting into an anchored regex, or null when it is empty
+ * (no check). Throws when the pattern does not compile on its own: wrapping alone is not enough,
+ * because `a)|(b` compiles inside `^(?:...)$` and would escape the anchors.
+ */
+export function compileEmployeeNumberPattern(pattern: string): RegExp | null {
+  if (pattern === '') return null;
+  new RegExp(pattern, 'u');
+  return new RegExp(`^(?:${pattern})$`, 'u');
+}
+
+/** An employee-number pattern: empty turns the check off; otherwise it must compile on its own. */
 const employeeNumberPatternSchema = z
   .string()
   .max(200)
   .refine(
     (p) => {
       try {
-        new RegExp('^(?:' + p + ')$', 'u');
+        compileEmployeeNumberPattern(p);
         return true;
       } catch {
         return false;

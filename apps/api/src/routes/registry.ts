@@ -1,7 +1,17 @@
 import type { PermissionKey } from '@careview/shared';
 import {
   activateSchema,
+  archiveEmployeeSchema,
   archiveOrgSchema,
+  bankAccountSchema,
+  createEmployeeSchema,
+  employmentChangeSchema,
+  listEmployeesQuerySchema,
+  revealSchema,
+  salaryChangeSchema,
+  setGovIdsSchema,
+  statusChangeSchema,
+  updateEmployeeSchema,
   auditListQuerySchema,
   listOrgQuerySchema,
   orgCreateDocsSchema,
@@ -295,6 +305,152 @@ export const routeRegistry: readonly RouteSpec[] = [
       summary: 'Archive an organization record; its code can then be reused',
       params: orgRecordParams,
       body: archiveOrgSchema,
+    },
+  },
+
+  // Employees (201 file). Current assignment and status are the history rows covering today
+  // (Asia/Manila). Gov IDs and bank accounts are always masked to `{ last4 }`; birthDate,
+  // address and currentSalary need employee:read:sensitive.
+  {
+    method: 'GET',
+    path: '/api/v1/employees',
+    permission: 'employee:read:directory',
+    docs: {
+      summary: 'Employee directory (search, filter, sort, paginate)',
+      query: listEmployeesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees',
+    permission: 'employee:create',
+    docs: {
+      summary: 'Create an employee with the starting assignment, status and salary',
+      description:
+        '400 VALIDATION_FAILED {field:"employeeNo"} when the number fails employee.numberPattern; 409 CONFLICT {field} for a duplicate employee number, company email or gov ID.',
+      body: createEmployeeSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id',
+    permission: 'employee:read:all',
+    docs: { summary: 'Get an employee (masked IDs)', params: idParam },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/employees/:id',
+    permission: 'employee:update',
+    docs: {
+      summary: "Update an employee's personal fields (optimistic version check)",
+      description: '409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: updateEmployeeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/archive',
+    permission: 'employee:archive',
+    docs: { summary: 'Archive an employee', params: idParam, body: archiveEmployeeSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/history',
+    permission: 'employee:read:all',
+    docs: {
+      summary: 'Employee timeline: HIRED, TRANSFER, STATUS and SALARY events',
+      description: 'SALARY events are included only with employee:read:sensitive.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/employment',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the assignment from a date',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT.',
+      params: idParam,
+      body: employmentChangeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/status',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the employment status from a date',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT.',
+      params: idParam,
+      body: statusChangeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/salary',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the salary from a date (reason required)',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT. baseRate is a decimal string.',
+      params: idParam,
+      body: salaryChangeSchema,
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employees/:id/gov-ids',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Set or clear government IDs (reason required)',
+      description: '409 CONFLICT {field} when another employee has the same ID.',
+      params: idParam,
+      body: setGovIdsSchema,
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employees/:id/bank-account',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Set the primary payroll bank account from a date (reason required)',
+      params: idParam,
+      body: bankAccountSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/salary-history',
+    permission: 'employee:read:sensitive',
+    docs: { summary: 'Salary history, newest first', params: idParam },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/reveal',
+    permission: 'employee:read:sensitive',
+    docs: {
+      summary: 'Reveal one full government ID or bank account number',
+      description:
+        'Returns { value }. Audited as employee.sensitive_revealed with the field and reason, never the value.',
+      params: idParam,
+      body: revealSchema,
+    },
+  },
+
+  // The signed-in user's own records: the employee comes from users.employee_id, never a param.
+  {
+    method: 'GET',
+    path: '/api/v1/me/profile',
+    permission: 'self:read',
+    docs: {
+      summary: "The signed-in user's own employee record (404 when none is linked)",
+      description:
+        'Gov IDs are masked; the employee sees their own salary, birth date and address.',
     },
   },
 
