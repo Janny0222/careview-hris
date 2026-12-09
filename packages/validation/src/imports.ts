@@ -18,6 +18,10 @@ export const columnMappingSchema = z
   .refine((m) => m.employeeNo !== undefined, {
     message: 'Employee Number must be mapped',
     path: ['employeeNo'],
+  })
+  // One column feeding two fields would stage the same value twice (e.g. one number as SSS and TIN).
+  .refine((m) => new Set(Object.values(m)).size === Object.keys(m).length, {
+    message: 'Each column can be mapped to one field only',
   });
 export type ColumnMapping = z.infer<typeof columnMappingSchema>;
 

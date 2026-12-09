@@ -8,6 +8,7 @@ import {
   type OrgKind,
 } from '@careview/shared';
 import {
+  columnMappingSchema,
   compileEmployeeNumberPattern,
   type CancelImportInput,
   type ColumnMapping,
@@ -598,7 +599,7 @@ export function createImportsService(deps: ImportsDeps = {}) {
               tin: (row?.tin_hash as string | null) ?? null,
             };
           },
-          latestValidFrom: (employeeId) => repo.latestValidFrom(employeeId),
+          latestHistory: (employeeId) => repo.latestHistory(employeeId),
         },
         (pct) => onProgress(pct * 0.8),
       );
@@ -753,8 +754,10 @@ export function createImportsService(deps: ImportsDeps = {}) {
     /** Saves the batch's mapping under a name, keyed by its header signature. */
     async createProfile(actorId: string, input: CreateMappingProfileInput, meta: RequestMeta) {
       const batch = await getBatch(input.batchId);
-      if (!batch.headers || batch.columnMapping?.employeeNo === undefined) {
-        throw invalidState('Map the batch (Employee Number included) before saving a profile');
+      if (!batch.headers || !columnMappingSchema.safeParse(batch.columnMapping).success) {
+        throw invalidState(
+          'Map the batch (Employee Number included, one field per column) before saving a profile',
+        );
       }
       try {
         const profile = await sequelize.transaction(async (t) => {

@@ -57,6 +57,32 @@ export interface StoredRow extends StagedRow {
   entityId: string | null;
 }
 
+interface CodeRef {
+  id: string;
+  code: string;
+}
+
+export interface LatestEmployment {
+  validFrom: string;
+  branch: CodeRef;
+  department: CodeRef;
+  position: CodeRef;
+  costCenter: CodeRef | null;
+  employmentType: CodeRef;
+}
+
+/** The latest row of each history table of an employee (null when there is none). */
+export interface LatestHistory {
+  employment: LatestEmployment | null;
+  status: { validFrom: string; status: string } | null;
+  salary: {
+    validFrom: string;
+    salaryType: string;
+    baseRate: string;
+    isMinimumWageEarner: boolean;
+  } | null;
+}
+
 export interface ProfileRow {
   id: string;
   name: string;
@@ -299,22 +325,39 @@ export const importsRepository = {
     return out;
   },
 
-  /** The latest `valid_from` of each history table for an employee. */
-  async latestValidFrom(
-    employeeId: string,
-  ): Promise<{ employment: string | null; status: string | null; salary: string | null }> {
-    const rows = await sequelize.query<{
-      employment: string | null;
-      status: string | null;
-      salary: string | null;
-    }>(
-      `SELECT
-         (SELECT max(valid_from) FROM employment_history WHERE employee_id = :id)::text AS employment,
-         (SELECT max(valid_from) FROM employee_status_history WHERE employee_id = :id)::text AS status,
-         (SELECT max(valid_from) FROM salary_history WHERE employee_id = :id)::text AS salary`,
-      { replacements: { id: employeeId }, type: QueryTypes.SELECT },
+  /**
+   * The latest row of each history table (possibly future-dated): the row a new change follows
+   * and is compared against (Decision 11), not the row covering today.
+   */
+  async latestHistory(employeeId: string): Promise<LatestHistory> {
+    const q = <T extends object>(sql: string) =>
+      sequelize.query<T>(sql, { replacements: { id: employeeId }, type: QueryTypes.SELECT });
+    const [employment] = await q<LatestEmployment>(
+      `SELECT eh.valid_from::text AS "validFrom",
+         json_build_object('id', b.id, 'code', b.code) AS branch,
+         json_build_object('id', d.id, 'code', d.code) AS department,
+         json_build_object('id', p.id, 'code', p.code) AS position,
+         CASE WHEN cc.id IS NULL THEN NULL ELSE json_build_object('id', cc.id, 'code', cc.code) END
+           AS "costCenter",
+         json_build_object('id', et.id, 'code', et.code) AS "employmentType"
+       FROM employment_history eh
+       JOIN branches b ON b.id = eh.branch_id
+       JOIN departments d ON d.id = eh.department_id
+       JOIN positions p ON p.id = eh.position_id
+       LEFT JOIN cost_centers cc ON cc.id = eh.cost_center_id
+       JOIN employment_types et ON et.id = eh.employment_type_id
+       WHERE eh.employee_id = :id ORDER BY eh.valid_from DESC LIMIT 1`,
     );
-    return rows[0]!;
+    const [status] = await q<LatestHistory['status'] & object>(
+      `SELECT valid_from::text AS "validFrom", status FROM employee_status_history
+       WHERE employee_id = :id ORDER BY valid_from DESC LIMIT 1`,
+    );
+    const [salary] = await q<LatestHistory['salary'] & object>(
+      `SELECT valid_from::text AS "validFrom", salary_type AS "salaryType",
+         base_rate::text AS "baseRate", is_minimum_wage_earner AS "isMinimumWageEarner"
+       FROM salary_history WHERE employee_id = :id ORDER BY valid_from DESC LIMIT 1`,
+    );
+    return { employment: employment ?? null, status: status ?? null, salary: salary ?? null };
   },
 
   async listProfiles(): Promise<ProfileRow[]> {

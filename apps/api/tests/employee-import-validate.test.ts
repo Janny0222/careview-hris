@@ -14,6 +14,7 @@ import {
 import { getBoss } from '../src/jobs/boss.ts';
 import { QUEUES } from '../src/jobs/queues.ts';
 import { auditService } from '../src/modules/audit/index.ts';
+import { createEmployeesService } from '../src/modules/employees/employees.service.ts';
 import { detectFile } from '../src/modules/employee-imports/imports.service.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
 import {
@@ -455,5 +456,152 @@ describe('employee import: CSV, gov-ID diffs and rejected files', () => {
     const payroll = await actorWith(['PAYROLL_OFFICER']);
     const res = await upload(payroll, FIXTURE, 'masterlist.xlsx');
     expect(res.status).toBe(403);
+  });
+});
+
+/** Uploads a CSV, maps it as detected (ISO dates), validates it and returns its rows. */
+async function validateCsv(csv: string): Promise<Map<number, RowJson>> {
+  const { batch } = await uploadOk(Buffer.from(csv, 'utf8'), 'update.csv');
+  const mapped = await call(app, hr, 'PUT', `${BASE}/${batch.id}/mapping`, {
+    sheetName: 'CSV',
+    headerRow: 1,
+    mapping: batch.mapping,
+    dateFormat: 'ISO',
+    version: batch.version,
+  });
+  expect(mapped.status, JSON.stringify(mapped.body)).toBe(200);
+  const started = await call(app, hr, 'POST', `${BASE}/${batch.id}/validate`, {});
+  await runJob(started.body.jobId, batch.id);
+  return allRows(batch.id);
+}
+
+describe('employee import: updates follow the latest (future-dated) history row', () => {
+  const FUTURE = '2027-03-01';
+
+  beforeAll(async () => {
+    // 0950-0952: SUP at 25000.00 today, with ACC at 30000.00 recorded from 2027-03-01.
+    const service = createEmployeesService();
+    const meta = { correlationId: 'future-rows' };
+    const org = baseline.org;
+    const assignment = {
+      branchId: org['BR-A']!,
+      departmentId: org['DEP-ADM']!,
+      employmentTypeId: org.REG!,
+    };
+    for (const no of ['0950', '0951', '0952']) {
+      const rec = await service.create(
+        hr.id,
+        {
+          employeeNo: no,
+          lastName: `Future${no}`,
+          firstName: 'Sample',
+          dateHired: '2026-01-01',
+          employment: { ...assignment, positionId: org.SUP! },
+          status: 'ACTIVE',
+          salary: { salaryType: 'MONTHLY', baseRate: '25000.00', isMinimumWageEarner: false },
+        },
+        meta,
+      );
+      const reason = 'Scheduled promotion';
+      await service.changeEmployment(
+        hr.id,
+        rec.id,
+        { ...assignment, positionId: org.ACC!, validFrom: FUTURE, reason },
+        meta,
+      );
+      await service.changeSalary(
+        hr.id,
+        rec.id,
+        { salaryType: 'MONTHLY', baseRate: '30000.00', validFrom: FUTURE, reason },
+        meta,
+      );
+    }
+  });
+
+  it('a revert or a repeat dated before the future row is EFFECTIVE_DATE_CONFLICT, never NONE', async () => {
+    const rows = await validateCsv(
+      'Employee Number,Position,Effective Date,Salary Rate,Salary Effective Date\n' +
+        '0950,SUP,2027-02-01,25000,2027-02-01\n' + // revert to today's values, before the future row
+        '0951,ACC,2027-02-01,30000,2027-02-01\n' + // repeat the future values, earlier
+        '0952,SUP,2027-04-01,25000,2027-04-01\n', // revert after the future row: a real change
+    );
+    const conflicts = (r: RowJson) =>
+      r.issues.filter((i) => i.code === 'EFFECTIVE_DATE_CONFLICT').map((i) => i.field);
+
+    const revert = rows.get(1)!;
+    expect(revert).toMatchObject({ employeeNo: '0950', status: 'INVALID', action: 'UPDATE' });
+    expect(revert.diff).toEqual([
+      { field: 'position', from: 'ACC', to: 'SUP' },
+      { field: 'salaryRate', from: '30000.00', to: '25000.00' },
+    ]);
+    expect(conflicts(revert)).toEqual(['effectiveDate', 'salaryEffectiveDate']);
+
+    const repeat = rows.get(2)!;
+    expect(repeat).toMatchObject({ employeeNo: '0951', status: 'INVALID' });
+    expect(repeat.diff ?? []).toEqual([]);
+    expect(conflicts(repeat)).toEqual(['effectiveDate', 'salaryEffectiveDate']);
+
+    const later = rows.get(3)!;
+    expect(later).toMatchObject({ employeeNo: '0952', status: 'VALID', action: 'UPDATE' });
+    expect(later.diff).toEqual([
+      { field: 'position', from: 'ACC', to: 'SUP' },
+      { field: 'salaryRate', from: '30000.00', to: '25000.00' },
+    ]);
+  });
+
+  it('repeating the future values on or after its date is NONE; a revert without a date is REQUIRED', async () => {
+    const rows = await validateCsv(
+      'Employee Number,Position,Effective Date,Salary Rate,Salary Effective Date\n' +
+        '0951,ACC,2027-03-01,30000,2027-03-01\n' +
+        '0952,SUP,,25000,\n',
+    );
+    expect(rows.get(1)).toMatchObject({ status: 'VALID', action: 'NONE', issues: [] });
+    expect(rows.get(2)!.issues.map((i) => i.code)).toEqual([
+      'REQUIRED',
+      'SALARY_EFFECTIVE_DATE_REQUIRED',
+    ]);
+  });
+});
+
+describe('employee import: one field per column', () => {
+  it('rejects a mapping that sends two fields to one column (batch, profile create and patch)', async () => {
+    const { batch } = await uploadOk();
+    const dup = { ...batch.mapping, tin: batch.mapping.sss! };
+    const put = await call(app, hr, 'PUT', `${BASE}/${batch.id}/mapping`, {
+      sheetName: FIXTURE_SHEET,
+      headerRow: FIXTURE_HEADER_ROW,
+      mapping: dup,
+      dateFormat: 'ISO',
+      version: batch.version,
+    });
+    expect(put.status).toBe(400);
+    expect(JSON.stringify(put.body.error.details)).toContain('one field only');
+
+    const created = await call(app, hr, 'POST', '/api/v1/import-mapping-profiles', {
+      name: 'One per column',
+      batchId: batch.id,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const patch = await call(
+      app,
+      hr,
+      'PATCH',
+      `/api/v1/import-mapping-profiles/${created.body.profile.id}`,
+      { mapping: dup, version: 1 },
+    );
+    expect(patch.status).toBe(400);
+
+    // A batch whose stored mapping repeats a column cannot become a profile.
+    await testSequelize.query(
+      'UPDATE employee_import_batches SET column_mapping = CAST(:m AS jsonb) WHERE id = :id',
+      { replacements: { m: JSON.stringify(dup), id: batch.id } },
+    );
+    const fromBad = await call(app, hr, 'POST', '/api/v1/import-mapping-profiles', {
+      name: 'From a bad batch',
+      batchId: batch.id,
+    });
+    expect(fromBad.status).toBe(409);
+    expect(fromBad.body.error.code).toBe('INVALID_STATE');
+    await call(app, hr, 'DELETE', `/api/v1/import-mapping-profiles/${created.body.profile.id}`);
   });
 });

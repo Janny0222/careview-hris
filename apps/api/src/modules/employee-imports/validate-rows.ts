@@ -15,7 +15,7 @@ import { z } from 'zod';
 import { blindIndex, last4 } from '../../utils/crypto.ts';
 import type { OrgRefResult } from '../organization/organization.service.ts';
 import type { EmployeeRecord } from '../employees/employees.repository.ts';
-import type { ImportIssue } from './imports.repository.ts';
+import type { ImportIssue, LatestHistory } from './imports.repository.ts';
 import {
   cellToString,
   FORMULA_NO_VALUE,
@@ -79,9 +79,7 @@ export interface ValidationContext {
   employeesByCompanyEmail(emails: string[]): Promise<Map<string, string>>;
   findRecord(employeeId: string): Promise<EmployeeRecord | null>;
   govIdHashes(employeeId: string): Promise<Partial<Record<GovIdType, string | null>>>;
-  latestValidFrom(
-    employeeId: string,
-  ): Promise<{ employment: string | null; status: string | null; salary: string | null }>;
+  latestHistory(employeeId: string): Promise<LatestHistory>;
 }
 
 const REF_FIELDS = {
@@ -288,10 +286,15 @@ function repeated<T>(rows: Normalized[], keyOf: (r: Normalized) => T | undefined
 const str = (v: string | boolean | undefined) => (v === undefined ? undefined : String(v));
 const maskLast4 = (l4: string | null | undefined) => (l4 ? `****${l4}` : null);
 
-/** The changes an update row would make to the employee's current record. */
+/**
+ * The changes an update row would make. Personal fields and gov IDs compare with the employee
+ * row; the dated groups (assignment, status, salary) compare with the latest history row of each,
+ * which may be future-dated: that is the row a new change follows (Decision 11).
+ */
 async function diffFor(
   n: Normalized,
   employeeId: string,
+  latest: LatestHistory,
   ctx: ValidationContext,
 ): Promise<DiffEntry[]> {
   const rec = await ctx.findRecord(employeeId);
@@ -307,22 +310,23 @@ async function diffFor(
   }
   for (const f of Object.keys(REF_FIELDS) as RefField[]) {
     if (v[f] === undefined) continue;
-    const current = rec.employment?.[f] ?? null;
-    if (current?.id !== v[f])
+    const current = latest.employment?.[f] ?? null;
+    if (current?.id !== v[f]) {
       diff.push({ field: f, from: current?.code ?? null, to: n.labels[f]! });
+    }
   }
-  if (v.employmentStatus !== undefined && v.employmentStatus !== rec.status) {
-    diff.push({ field: 'employmentStatus', from: rec.status, to: v.employmentStatus });
+  const status = latest.status?.status ?? null;
+  if (v.employmentStatus !== undefined && v.employmentStatus !== status) {
+    diff.push({ field: 'employmentStatus', from: status, to: v.employmentStatus });
   }
-  const salary = rec.salary;
-  const salaryNow = {
-    salaryType: salary?.salaryType ?? null,
-    salaryRate: salary?.baseRate ?? null,
-    minimumWageEarner: salary?.isMinimumWageEarner ?? null,
+  const salaryLatest = {
+    salaryType: latest.salary?.salaryType ?? null,
+    salaryRate: latest.salary?.baseRate ?? null,
+    minimumWageEarner: latest.salary?.isMinimumWageEarner ?? null,
   };
   for (const f of SALARY_FIELDS) {
-    if (v[f] !== undefined && v[f] !== salaryNow[f]) {
-      diff.push({ field: f, from: salaryNow[f], to: v[f] });
+    if (v[f] !== undefined && v[f] !== salaryLatest[f]) {
+      diff.push({ field: f, from: salaryLatest[f], to: v[f] });
     }
   }
   const hashes = GOV_ID_TYPES.some((t) => v[t] !== undefined)
@@ -337,37 +341,51 @@ async function diffFor(
   return diff;
 }
 
-const ASSIGNMENT_DIFF: ReadonlySet<string> = new Set(Object.keys(REF_FIELDS));
+const ASSIGNMENT_FIELDS = Object.keys(REF_FIELDS) as RefField[];
 
-/** Effective-date rules for the dated groups an update changes. */
-async function checkUpdateDates(
-  n: Normalized,
-  employeeId: string,
-  diff: DiffEntry[],
-  ctx: ValidationContext,
-): Promise<void> {
+/**
+ * Effective-date rules for each dated group the row gives a value for, changed or not:
+ * - a date earlier than the latest row's `valid_from` is EFFECTIVE_DATE_CONFLICT (a repeat or a
+ *   revert of a future-dated value is reported, never silently dropped);
+ * - a group that changes needs its date (Effective Date, or Salary Effective Date).
+ */
+function checkUpdateDates(n: Normalized, diff: DiffEntry[], latest: LatestHistory): void {
   const changed = new Set(diff.map((d) => d.field as string));
-  const latest = await ctx.latestValidFrom(employeeId);
-  const effective = str(n.values.effectiveDate);
-  const salaryFrom = str(n.values.salaryEffectiveDate);
-  const assignment = [...changed].some((f) => ASSIGNMENT_DIFF.has(f));
-  if (assignment || changed.has('employmentStatus')) {
-    if (effective === undefined) {
-      if (!n.present.has('effectiveDate')) n.issues.push(fieldIssue('REQUIRED', 'effectiveDate'));
-    } else if (
-      (assignment && latest.employment && effective < latest.employment) ||
-      (changed.has('employmentStatus') && latest.status && effective < latest.status)
-    ) {
-      n.issues.push(fieldIssue('EFFECTIVE_DATE_CONFLICT', 'effectiveDate'));
-    }
-  }
-  if (SALARY_FIELDS.some((f) => changed.has(f))) {
-    if (salaryFrom === undefined) {
-      if (!n.present.has('salaryEffectiveDate')) {
-        n.issues.push(fieldIssue('SALARY_EFFECTIVE_DATE_REQUIRED', 'salaryEffectiveDate'));
-      }
-    } else if (latest.salary && salaryFrom < latest.salary) {
-      n.issues.push(fieldIssue('EFFECTIVE_DATE_CONFLICT', 'salaryEffectiveDate'));
+  const given = (fields: readonly ImportFieldKey[]) =>
+    fields.some((f) => n.values[f] !== undefined);
+  const groups = [
+    {
+      fields: ASSIGNMENT_FIELDS,
+      dateField: 'effectiveDate' as const,
+      latestFrom: latest.employment?.validFrom,
+      missing: 'REQUIRED' as const,
+    },
+    {
+      fields: ['employmentStatus'] as const,
+      dateField: 'effectiveDate' as const,
+      latestFrom: latest.status?.validFrom,
+      missing: 'REQUIRED' as const,
+    },
+    {
+      fields: SALARY_FIELDS,
+      dateField: 'salaryEffectiveDate' as const,
+      latestFrom: latest.salary?.validFrom,
+      missing: 'SALARY_EFFECTIVE_DATE_REQUIRED' as const,
+    },
+  ];
+  const reported = new Set<string>();
+  const report = (code: ImportIssueCode, field: ImportFieldKey) => {
+    if (reported.has(`${code}:${field}`)) return;
+    reported.add(`${code}:${field}`);
+    n.issues.push(fieldIssue(code, field));
+  };
+  for (const g of groups) {
+    if (!given(g.fields)) continue;
+    const date = str(n.values[g.dateField]);
+    if (date !== undefined) {
+      if (g.latestFrom && date < g.latestFrom) report('EFFECTIVE_DATE_CONFLICT', g.dateField);
+    } else if (g.fields.some((f) => changed.has(f)) && !n.present.has(g.dateField)) {
+      report(g.missing, g.dateField);
     }
   }
 }
@@ -469,8 +487,9 @@ export async function validateRows(
         issue('EXISTS', 'employeeNo', 'Employee Number belongs to an archived employee'),
       );
     } else {
-      diff = await diffFor(n, found.id, ctx);
-      await checkUpdateDates(n, found.id, diff, ctx);
+      const latest = await ctx.latestHistory(found.id);
+      diff = await diffFor(n, found.id, latest, ctx);
+      checkUpdateDates(n, diff, latest);
     }
 
     const issues = sortIssues(n.issues);
