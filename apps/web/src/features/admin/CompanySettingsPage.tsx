@@ -385,22 +385,25 @@ function EmployeeNumberForm({
   pattern,
   pad,
   canEdit,
+  onReload,
 }: {
   pattern: SettingDto;
   pad: SettingDto;
   canEdit: boolean;
+  onReload: () => void;
 }) {
-  const queryClient = useQueryClient();
   const update = useUpdateSetting();
   const [patternValue, setPatternValue] = useState(() => displayValue(pattern.value));
   const [padValue, setPadValue] = useState(() => String(pad.value ?? 0));
   const [errors, setErrors] = useState<{ pattern?: string; pad?: string }>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
 
   async function save() {
     setNotice(null);
     setServerError(null);
+    setConflict(false);
     const nextPattern = patternValue.trim();
     const patternResult = SETTING_VALUE_SCHEMAS[PATTERN_KEY].safeParse(nextPattern);
     const padText = padValue.trim();
@@ -432,10 +435,8 @@ function EmployeeNumberForm({
       toast.success('Employee number settings saved');
     } catch (error) {
       const err = toApiError(error);
+      setConflict(err.code === 'VERSION_CONFLICT');
       setServerError(err.code === 'VERSION_CONFLICT' ? CONFLICT_MESSAGE : err.message);
-      if (err.code === 'VERSION_CONFLICT') {
-        void queryClient.invalidateQueries({ queryKey: ['settings'] });
-      }
     }
   }
 
@@ -448,7 +449,22 @@ function EmployeeNumberForm({
         void save();
       }}
     >
-      {serverError ? <FormAlert>{serverError}</FormAlert> : null}
+      {serverError ? (
+        <div className="grid gap-2">
+          <FormAlert>{serverError}</FormAlert>
+          {conflict ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="justify-self-start"
+              onClick={onReload}
+            >
+              Reload
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       {notice ? (
         <p role="status" className="text-[13px] text-text-muted">
           {notice}
@@ -511,7 +527,11 @@ function EmployeeNumberForm({
 }
 
 function EmployeeNumberSection() {
+  const queryClient = useQueryClient();
   const settings = useSettings();
+  // Bumped by Reload only: a successful save refreshes the versions but must not remount the
+  // form, or a failure after a partial save would lose its error and the user's edit.
+  const [generation, setGeneration] = useState(0);
   const canEdit = usePermission('settings:update');
   const pattern = settings.data?.find((s) => s.key === PATTERN_KEY);
   const pad = settings.data?.find((s) => s.key === PAD_KEY);
@@ -526,10 +546,15 @@ function EmployeeNumberSection() {
         <FormAlert>{toApiError(settings.error).message}</FormAlert>
       ) : pattern && pad ? (
         <EmployeeNumberForm
-          key={`${pattern.version}:${pad.version}`}
+          key={generation}
           pattern={pattern}
           pad={pad}
           canEdit={canEdit}
+          onReload={() => {
+            void queryClient
+              .invalidateQueries({ queryKey: ['settings'] })
+              .then(() => setGeneration((g) => g + 1));
+          }}
         />
       ) : (
         <EmptyState title="Employee number settings are not available" />

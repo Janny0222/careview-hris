@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
@@ -137,6 +137,52 @@ describe('CompanySettingsPage', () => {
     await user.click(screen.getByRole('button', { name: 'Save employee number settings' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Not a valid regular expression');
+  });
+
+  it('keeps the error and the unsaved pad edit when only the pattern saved', async () => {
+    const stored = new Map<string, { key: string; value: unknown; version: number }>(
+      numberSettings.map((s) => [s.key, { ...s }]),
+    );
+    mockNumberSettingsApi(async ({ request, params }) => {
+      const body = (await request.json()) as { value: unknown };
+      if (params.key === 'import.employeeNoPadLength') {
+        return HttpResponse.json(
+          {
+            error: {
+              code: 'VALIDATION_FAILED',
+              message: 'Pad length rejected',
+              correlationId: 'c',
+            },
+          },
+          { status: 400 },
+        );
+      }
+      const row = { key: String(params.key), value: body.value, version: 3 };
+      stored.set(row.key, row);
+      return HttpResponse.json({ setting: row });
+    });
+    let settingsGets = 0;
+    server.use(
+      http.get('/api/v1/settings', () => {
+        settingsGets += 1;
+        return HttpResponse.json({ data: [...stored.values()] });
+      }),
+    );
+    await renderPage();
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByLabelText('Employee number pattern'));
+    await user.paste(FOUR_DIGITS);
+    await user.clear(screen.getByLabelText('Import zero-pad length'));
+    await user.type(screen.getByLabelText('Import zero-pad length'), '6');
+    await user.click(screen.getByRole('button', { name: 'Save employee number settings' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Pad length rejected');
+    // The pattern save refetches settings; wait for that, then check nothing was reset.
+    await waitFor(() => expect(settingsGets).toBeGreaterThanOrEqual(2));
+    expect(screen.getByLabelText('Employee number pattern')).toHaveValue(FOUR_DIGITS);
+    expect(screen.getByLabelText('Import zero-pad length')).toHaveValue('6');
+    expect(screen.getByRole('alert')).toHaveTextContent('Pad length rejected');
   });
 
   it('checks the pattern and pad length before calling the API', async () => {
