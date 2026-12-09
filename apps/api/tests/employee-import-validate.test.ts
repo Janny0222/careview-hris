@@ -518,7 +518,7 @@ describe('employee import: updates follow the latest (future-dated) history row'
     }
   });
 
-  it('a revert or a repeat dated before the future row is EFFECTIVE_DATE_CONFLICT, never NONE', async () => {
+  it('a revert dated before the future row is EFFECTIVE_DATE_CONFLICT; a repeat is NONE (no date check)', async () => {
     const rows = await validateCsv(
       'Employee Number,Position,Effective Date,Salary Rate,Salary Effective Date\n' +
         '0950,SUP,2027-02-01,25000,2027-02-01\n' + // revert to today's values, before the future row
@@ -536,10 +536,15 @@ describe('employee import: updates follow the latest (future-dated) history row'
     ]);
     expect(conflicts(revert)).toEqual(['effectiveDate', 'salaryEffectiveDate']);
 
+    // Unchanged compared with the latest (future) row: nothing would be written, so the
+    // earlier date is not checked.
     const repeat = rows.get(2)!;
-    expect(repeat).toMatchObject({ employeeNo: '0951', status: 'INVALID' });
-    expect(repeat.diff ?? []).toEqual([]);
-    expect(conflicts(repeat)).toEqual(['effectiveDate', 'salaryEffectiveDate']);
+    expect(repeat).toMatchObject({
+      employeeNo: '0951',
+      status: 'VALID',
+      action: 'NONE',
+      issues: [],
+    });
 
     const later = rows.get(3)!;
     expect(later).toMatchObject({ employeeNo: '0952', status: 'VALID', action: 'UPDATE' });

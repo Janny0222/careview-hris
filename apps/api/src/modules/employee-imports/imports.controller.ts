@@ -1,6 +1,7 @@
 import { pipeline } from 'node:stream/promises';
 import {
   cancelImportSchema,
+  confirmImportSchema,
   createMappingProfileSchema,
   importMappingSchema,
   importRowsQuerySchema,
@@ -84,6 +85,12 @@ export function importsController(service: ImportsService) {
     res.status(202).json(await service.requestValidation(actorId(req), id));
   };
 
+  const confirm: RequestHandler = async (req, res) => {
+    const id = idOf(req);
+    const input = parseOrThrow(confirmImportSchema, req.body);
+    res.status(202).json(await service.confirm(actorId(req), id, input, meta(req)));
+  };
+
   const rows: RequestHandler = async (req, res) => {
     const id = idOf(req);
     res.json(await service.rows(id, parseOrThrow(importRowsQuerySchema, req.query)));
@@ -127,6 +134,7 @@ export function importsController(service: ImportsService) {
     get,
     setMapping,
     validate,
+    confirm,
     rows,
     cancel,
     errorReport,

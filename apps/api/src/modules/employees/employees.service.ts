@@ -1,8 +1,11 @@
 import {
   GOV_ID_TYPES,
   type AuditAction,
+  type EmployeeStatus,
   type GovIdType,
+  type ImportSensitiveGroup,
   type PermissionKey,
+  type SalaryType,
 } from '@careview/shared';
 import {
   compileEmployeeNumberPattern,
@@ -28,9 +31,12 @@ import type { RequestMeta } from '../auth/auth.service.ts';
 import {
   applyDatedChange,
   applyEffectiveChange,
+  latestHistoryRow,
   mapEffectiveDateError,
   PRIMARY_BANK_ACCOUNT,
+  sameAsLatest,
   type EffectiveChange,
+  type HistoryTable,
   type Row,
 } from './effective-dating.ts';
 import {
@@ -134,6 +140,80 @@ type AssignmentInput = Pick<
   EmploymentChangeInput,
   'branchId' | 'departmentId' | 'positionId' | 'costCenterId' | 'employmentTypeId'
 >;
+
+/** Who and what an import write is recorded under. */
+export interface ImportWriteContext {
+  actorId: string;
+  /** Stamped on salary rows (`import_batch_id`) and used as the audit correlation id. */
+  batchId: string;
+  /** The batch reason (required when sensitive groups are ticked); recorded on the audits. */
+  reason: string | null;
+  /** Sensitive groups an update may change; a change to any other group is skipped. */
+  sensitiveGroups: ReadonlySet<ImportSensitiveGroup>;
+}
+
+/** The personal columns an import carries. */
+export type ImportPersonalField =
+  | 'lastName'
+  | 'firstName'
+  | 'middleName'
+  | 'suffix'
+  | 'birthDate'
+  | 'companyEmail'
+  | 'personalEmail'
+  | 'mobile';
+
+type ImportSalary = { salaryType: SalaryType; baseRate: string; isMinimumWageEarner: boolean };
+
+export interface ImportCreateInput {
+  employeeNo: string;
+  personal: Partial<Record<ImportPersonalField, string>>;
+  dateHired: string;
+  employment: AssignmentInput;
+  status: EmployeeStatus;
+  /** `validFrom` is the Salary Effective Date, else the hire date. */
+  salary: ImportSalary & { validFrom: string };
+  govIds: Partial<Record<GovIdType, string>>;
+}
+
+/**
+ * The non-empty cells of an update row (an empty cell never clears). Each dated group is built
+ * from its latest history row plus these values, so the commit writes what the preview showed.
+ */
+export interface ImportUpdateChanges {
+  personal: Partial<Record<ImportPersonalField, string>>;
+  employment?: { validFrom: string; values: Partial<AssignmentInput> };
+  status?: { validFrom: string; status: EmployeeStatus };
+  /** `validFrom` null: no Salary Effective Date was given. */
+  salary?: { validFrom: string | null; values: Partial<ImportSalary> };
+  govIds?: Partial<Record<GovIdType, string>>;
+}
+
+export interface ImportUpdateResult {
+  /** Something was written. */
+  changed: boolean;
+  /** How the salary group was applied (null: not written). */
+  salary: 'inserted' | 'corrected' | null;
+  /** Sensitive groups that would have changed but were not ticked. */
+  sensitiveSkipped: ImportSensitiveGroup[];
+}
+
+const salaryRequiresDate = () =>
+  new AppError(400, 'VALIDATION_FAILED', 'A salary change needs a Salary Effective Date', {
+    field: 'salaryEffectiveDate',
+  });
+
+/** Tags an effective-date conflict with the import column whose date caused it. */
+async function withDateField<T>(field: string, fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof AppError && err.code === 'EFFECTIVE_DATE_CONFLICT') {
+      throw new AppError(err.status, err.code, err.message, { field });
+    }
+    throw err;
+  }
+}
 
 const employmentColumns = (a: AssignmentInput) => ({
   branch_id: a.branchId,
@@ -247,8 +327,203 @@ export function createEmployeesService(
     return { record: await get(id), kind: change.kind };
   }
 
+  /**
+   * Creates an employee from an import row inside `t` (the caller's savepoint): the employee,
+   * gov IDs, and employment and status rows from the hire date, and the salary row from its
+   * effective date (`source 'IMPORT'`). Audited as employee.created. Returns the new id.
+   */
+  async function createFromImport(
+    input: ImportCreateInput,
+    ctx: ImportWriteContext,
+    t: Transaction,
+  ): Promise<string> {
+    const meta: RequestMeta = { correlationId: ctx.batchId };
+    const columns: Record<string, unknown> = {
+      employee_no: input.employeeNo,
+      date_hired: input.dateHired,
+    };
+    for (const [key, value] of Object.entries(input.personal)) {
+      columns[PERSONAL_COLUMNS[key as ImportPersonalField]] = value;
+    }
+    const employee = await repo.insert(columns, ctx.actorId, t);
+    const apply = (table: HistoryTable, from: string, values: Record<string, unknown>) =>
+      applyEffectiveChange(table, employee.id, from, values, t, ctx.actorId);
+    const employment = await apply(
+      'employment_history',
+      input.dateHired,
+      employmentColumns(input.employment),
+    );
+    const status = await apply('employee_status_history', input.dateHired, {
+      status: input.status,
+    });
+    const salary = await apply('salary_history', input.salary.validFrom, {
+      salary_type: input.salary.salaryType,
+      base_rate: input.salary.baseRate,
+      is_minimum_wage_earner: input.salary.isMinimumWageEarner,
+      reason: ctx.reason,
+      source: 'IMPORT',
+      import_batch_id: ctx.batchId,
+    });
+    const govCols = govIdColumns(input.govIds);
+    const govIds =
+      Object.keys(govCols).length > 0
+        ? await repo.upsertGovIds(employee.id, govCols, ctx.actorId, t)
+        : null;
+    await record('employee.created', employee.id, ctx.actorId, meta, t, {
+      after: {
+        employee,
+        employment: employment.after,
+        status: status.after,
+        salary: salary.after,
+        govIds: govIdSnapshot(govIds),
+      },
+      ...(ctx.reason !== null && { reason: ctx.reason }),
+    });
+    return employee.id;
+  }
+
+  /**
+   * Applies an import update row inside `t` (the caller's savepoint). Personal fields are always
+   * applied. Each dated group is the latest history row plus the row's values, written with
+   * {@link applyEffectiveChange} only when it differs from that row; salary, gov IDs and status
+   * are written only when their group is ticked, otherwise reported in `sensitiveSkipped`. Each
+   * write is audited in `t` with the batch reason.
+   */
+  async function updateFromImport(
+    id: string,
+    changes: ImportUpdateChanges,
+    ctx: ImportWriteContext,
+    t: Transaction,
+  ): Promise<ImportUpdateResult> {
+    const meta: RequestMeta = { correlationId: ctx.batchId };
+    const reason = ctx.reason !== null ? { reason: ctx.reason } : {};
+    const result: ImportUpdateResult = { changed: false, salary: null, sensitiveSkipped: [] };
+    /** False (and reported) when a sensitive group that would change is not ticked. */
+    const allowed = (group: ImportSensitiveGroup) => {
+      if (ctx.sensitiveGroups.has(group)) return true;
+      result.sensitiveSkipped.push(group);
+      return false;
+    };
+    const before = await lockActive(id, t);
+
+    const personal = Object.fromEntries(
+      Object.entries(changes.personal).filter(([key, value]) => {
+        const current = before[key as ImportPersonalField];
+        // Emails are citext in the database.
+        return key.endsWith('Email')
+          ? current?.toLowerCase() !== value.toLowerCase()
+          : current !== value;
+      }),
+    );
+    if (Object.keys(personal).length > 0) {
+      const after = await repo.update(id, before.version, personal, ctx.actorId, t);
+      if (!after) throw staleVersion();
+      await record('employee.updated', id, ctx.actorId, meta, t, {
+        before: pickPersonal(before, Object.keys(personal)),
+        after: pickPersonal(after, Object.keys(personal)),
+        ...reason,
+      });
+      result.changed = true;
+    }
+
+    /** Latest row + values; written (and audited) only when it differs from the latest row. */
+    async function dated(
+      table: HistoryTable,
+      validFrom: string | null,
+      dateField: string,
+      values: (latest: Row | null) => Record<string, unknown>,
+      group: ImportSensitiveGroup | null,
+      actionFor: (kind: 'inserted' | 'corrected') => AuditAction,
+    ): Promise<'inserted' | 'corrected' | null> {
+      const latest = await latestHistoryRow(table, id, t);
+      const merged = values(latest);
+      if (sameAsLatest(table, latest, merged)) return null;
+      if (group && !allowed(group)) return null;
+      if (validFrom === null) throw salaryRequiresDate();
+      const change = await withDateField(dateField, () =>
+        applyEffectiveChange(table, id, validFrom, merged, t, ctx.actorId),
+      );
+      if (change.kind === 'unchanged') return null;
+      await record(actionFor(change.kind), id, ctx.actorId, meta, t, {
+        before: change.before,
+        after: change.after,
+        ...reason,
+      });
+      result.changed = true;
+      return change.kind;
+    }
+
+    if (changes.employment) {
+      const v = changes.employment.values;
+      await dated(
+        'employment_history',
+        changes.employment.validFrom,
+        'effectiveDate',
+        (latest) => ({
+          branch_id: v.branchId ?? latest?.branch_id,
+          department_id: v.departmentId ?? latest?.department_id,
+          position_id: v.positionId ?? latest?.position_id,
+          cost_center_id: v.costCenterId ?? latest?.cost_center_id ?? null,
+          employment_type_id: v.employmentTypeId ?? latest?.employment_type_id,
+          change_reason: ctx.reason,
+        }),
+        null,
+        () => 'employment.changed',
+      );
+    }
+    if (changes.status) {
+      const { status } = changes.status;
+      await dated(
+        'employee_status_history',
+        changes.status.validFrom,
+        'effectiveDate',
+        () => ({ status, reason: ctx.reason }),
+        'status',
+        () => 'status.changed',
+      );
+    }
+    if (changes.salary) {
+      const v = changes.salary.values;
+      result.salary = await dated(
+        'salary_history',
+        changes.salary.validFrom,
+        'salaryEffectiveDate',
+        (latest) => ({
+          salary_type: v.salaryType ?? latest?.salary_type,
+          base_rate: v.baseRate ?? latest?.base_rate,
+          is_minimum_wage_earner: v.isMinimumWageEarner ?? latest?.is_minimum_wage_earner ?? false,
+          reason: ctx.reason,
+          source: 'IMPORT',
+          import_batch_id: ctx.batchId,
+        }),
+        'salary',
+        (kind) => (kind === 'corrected' ? 'salary.corrected' : 'salary.created'),
+      );
+    }
+    if (changes.govIds) {
+      const current = await repo.govIds(id, t);
+      const changed = Object.fromEntries(
+        Object.entries(changes.govIds).filter(
+          ([type, digits]) => current?.[`${type}_hash`] !== blindIndex(`${type}:${digits}`),
+        ),
+      );
+      if (Object.keys(changed).length > 0 && allowed('govIds')) {
+        const after = await repo.upsertGovIds(id, govIdColumns(changed), ctx.actorId, t);
+        await record('gov_ids.changed', id, ctx.actorId, meta, t, {
+          before: govIdSnapshot(current),
+          after: govIdSnapshot(after),
+          ...reason,
+        });
+        result.changed = true;
+      }
+    }
+    return result;
+  }
+
   return {
     get,
+    createFromImport,
+    updateFromImport,
 
     async list(query: ListEmployeesQuery) {
       const { rows, total } = await repo.list(query, today());

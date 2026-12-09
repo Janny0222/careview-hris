@@ -13,6 +13,7 @@ export function importsRoutes(r: RouteTable, service: ImportsService): void {
   r.get('/:id', c.get);
   r.put('/:id/mapping', c.setMapping);
   r.post('/:id/validate', c.validate);
+  r.post('/:id/confirm', c.confirm);
   r.get('/:id/rows', c.rows);
   r.post('/:id/cancel', c.cancel);
   r.get('/:id/error-report', c.errorReport);

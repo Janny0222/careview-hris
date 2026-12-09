@@ -5,6 +5,11 @@ export {
   employeesService,
   mapEmployeeWriteError,
   type EmployeesService,
+  type ImportCreateInput,
+  type ImportPersonalField,
+  type ImportUpdateChanges,
+  type ImportUpdateResult,
+  type ImportWriteContext,
 } from './employees.service.ts';
 export type { EmployeeRecord } from './employees.repository.ts';
 export {

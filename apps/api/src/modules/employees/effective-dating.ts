@@ -172,6 +172,32 @@ export async function applyDatedChange(
   }
 }
 
+/** True when `values` matches `latest` on every column that decides a change of `table`. */
+export function sameAsLatest(
+  table: HistoryTable,
+  latest: Row | null,
+  values: Record<string, unknown>,
+): boolean {
+  if (!latest) return false;
+  return HISTORY[table].compare!.every(
+    (c) => comparable(c, values[c]) === comparable(c, latest[c]),
+  );
+}
+
+/** The latest row (by `valid_from`, possibly future-dated) of one history table, or null. */
+export async function latestHistoryRow(
+  table: HistoryTable,
+  employeeId: string,
+  t: Transaction,
+): Promise<Row | null> {
+  const rows = await sequelize.query<Row>(
+    `SELECT * FROM ${HISTORY[table].table} WHERE employee_id = :employeeId
+     ORDER BY valid_from DESC LIMIT 1`,
+    { replacements: { employeeId }, type: QueryTypes.SELECT, transaction: t },
+  );
+  return rows[0] ?? null;
+}
+
 /** {@link applyDatedChange} for the three effective-dated history tables. */
 export function applyEffectiveChange(
   table: HistoryTable,

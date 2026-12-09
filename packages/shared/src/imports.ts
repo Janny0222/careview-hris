@@ -136,7 +136,27 @@ export interface ImportStats {
   duplicate: number;
   new: number;
   update: number;
+  /** Batch totals once the commit has completed (every attempt included). */
+  committed?: ImportCommitResult;
 }
 
 export const IMPORT_ROW_ACTIONS = ['CREATE', 'UPDATE', 'NONE'] as const;
 export type ImportRowAction = (typeof IMPORT_ROW_ACTIONS)[number];
+
+/** Import groups that change sensitive data; an update applies them only when ticked at confirm. */
+export const IMPORT_SENSITIVE_GROUPS = ['salary', 'govIds', 'status'] as const;
+export type ImportSensitiveGroup = (typeof IMPORT_SENSITIVE_GROUPS)[number];
+
+/**
+ * Rows a commit processed. `unchanged` counts existing employees with nothing written;
+ * `salaryChangesApplied` counts salary rows written for update rows (a create always gets its
+ * initial row).
+ */
+export interface ImportCommitResult {
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped: number;
+  failed: number;
+  salaryChangesApplied: number;
+}

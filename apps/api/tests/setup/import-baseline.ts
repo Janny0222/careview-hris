@@ -61,6 +61,18 @@ export async function seedImportBaseline(actorId: string): Promise<ImportBaselin
     );
   }
 
+  const employees = await seedBaselineEmployees(actorId, org);
+  await testSequelize.query(
+    `UPDATE system_settings SET value = '4'::jsonb WHERE key = 'import.employeeNoPadLength'`,
+  );
+  return { org, employees };
+}
+
+/** The baseline employees 0901-0905 (call after clearEmployees for a fresh baseline). */
+export async function seedBaselineEmployees(
+  actorId: string,
+  org: Record<string, string>,
+): Promise<Record<string, string>> {
   const service = createEmployeesService();
   const meta = { ip: '127.0.0.1', userAgent: 'test', correlationId: 'import-baseline' };
   const employees: Record<string, string> = {};
@@ -86,11 +98,7 @@ export async function seedImportBaseline(actorId: string): Promise<ImportBaselin
     );
     employees[e.employeeNo] = rec.id;
   }
-
-  await testSequelize.query(
-    `UPDATE system_settings SET value = '4'::jsonb WHERE key = 'import.employeeNoPadLength'`,
-  );
-  return { org, employees };
+  return employees;
 }
 
 /** Removes the fixture employment types (call after clearEmployees). */

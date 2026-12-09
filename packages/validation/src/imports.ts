@@ -1,7 +1,9 @@
 import {
   EMPLOYEE_IMPORT_FIELDS,
   IMPORT_BATCH_STATUSES,
+  IMPORT_MODES,
   IMPORT_ROW_STATUSES,
+  IMPORT_SENSITIVE_GROUPS,
   type ImportFieldKey,
 } from '@careview/shared';
 import { z } from 'zod';
@@ -40,6 +42,27 @@ export const cancelImportSchema = z.strictObject({
   reason: z.string().trim().min(1).max(500).optional(),
 });
 export type CancelImportInput = z.infer<typeof cancelImportSchema>;
+
+/**
+ * `POST /employee-imports/:id/confirm`. Ticking a sensitive group (salary, gov IDs, status) needs
+ * a reason of at least 10 characters (Decision 4).
+ */
+export const confirmImportSchema = z
+  .strictObject({
+    mode: z.enum(IMPORT_MODES),
+    sensitiveGroups: z
+      .array(z.enum(IMPORT_SENSITIVE_GROUPS))
+      .max(IMPORT_SENSITIVE_GROUPS.length)
+      .default([]),
+    reason: z.string().trim().min(10).max(500).optional(),
+    acknowledgeWarnings: z.literal(true),
+    version: z.number().int().min(1),
+  })
+  .refine((v) => v.sensitiveGroups.length === 0 || v.reason !== undefined, {
+    message: 'A reason is required when sensitive groups are selected',
+    path: ['reason'],
+  });
+export type ConfirmImportInput = z.infer<typeof confirmImportSchema>;
 
 const page = z.coerce.number().int().min(1).default(1);
 

@@ -4,6 +4,7 @@ import {
   ORG_KINDS,
   type AuditAction,
   type ImportBatchStatus,
+  type ImportCommitResult,
   type ImportStats,
   type OrgKind,
 } from '@careview/shared';
@@ -11,6 +12,7 @@ import {
   columnMappingSchema,
   compileEmployeeNumberPattern,
   type CancelImportInput,
+  type ConfirmImportInput,
   type ColumnMapping,
   type CreateMappingProfileInput,
   type ImportMappingInput,
@@ -32,12 +34,17 @@ import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { cleanFileName } from '../documents/documents.service.ts';
 import { employeesRepository } from '../employees/employees.repository.ts';
+import {
+  employeesService as defaultEmployeesService,
+  type EmployeesService,
+} from '../employees/index.ts';
 import { createFilesService, File, filesService, type FilesService } from '../files/index.ts';
 import {
   organizationService as defaultOrganizationService,
   type OrganizationService,
   type OrgRefResult,
 } from '../organization/organization.service.ts';
+import { commitRows, emptyCommitResult } from './commit-rows.ts';
 import {
   importsRepository,
   type BatchRow,
@@ -281,6 +288,9 @@ export interface ImportsDeps {
   organization?: OrganizationService;
   today?: () => string;
   maxRows?: number;
+  employees?: EmployeesService;
+  /** Rows per commit transaction (F10: tests use a small one). */
+  commitChunkSize?: number;
 }
 
 const mappingSnapshot = (b: BatchRow) => ({
@@ -298,6 +308,8 @@ export function createImportsService(deps: ImportsDeps = {}) {
   const organization = deps.organization ?? defaultOrganizationService;
   const today = deps.today ?? (() => todayInManila());
   const maxRows = deps.maxRows ?? env.IMPORT_MAX_ROWS;
+  const employees = deps.employees ?? defaultEmployeesService;
+  const commitChunkSize = deps.commitChunkSize ?? ROW_CHUNK;
 
   function record(
     action: AuditAction,
@@ -329,6 +341,35 @@ export function createImportsService(deps: ImportsDeps = {}) {
     if (!file) throw new AppError(404, 'NOT_FOUND', 'The import file is missing');
     const buf = await toBuffer(await storage.getStream(file.storageKey));
     return { buf, kind: file.mime === MIME.csv ? 'csv' : 'xlsx' };
+  }
+
+  /** The data rows of the mapped sheet (below the header row), numbered from 1. */
+  async function dataRows(batch: BatchRow): Promise<{ rows: SourceRow[]; date1904: boolean }> {
+    const headerRow = batch.headerRow ?? 1;
+    const { buf, kind } = await loadSource(batch);
+    let date1904 = false;
+    const rows: SourceRow[] = [];
+    for await (const row of readSheetRows(buf, kind, maxRows, (i) => (date1904 = i.date1904))) {
+      if (row.sheetName !== batch.sheetName || row.rowNo <= headerRow) continue;
+      rows.push({ rowNo: row.rowNo - headerRow, cells: row.cells, numFmts: row.numFmts });
+    }
+    return { rows, date1904 };
+  }
+
+  /** Stores an error-report workbook (kept 2 years); the caller deletes the blob on rollback. */
+  function storeReport(batchId: string, report: Buffer, actorId: string, t: Transaction) {
+    return files.store(
+      {
+        buffer: report,
+        originalName: `import-errors-${batchId}.xlsx`,
+        mime: MIME.xlsx,
+        prefix: 'import-reports',
+        requiresScan: false,
+        uploadedBy: actorId,
+        retentionUntil: plusYears(today(), 2),
+      },
+      t,
+    );
   }
 
   async function getBatch(id: string, t?: Transaction, lock = false): Promise<BatchRow> {
@@ -561,15 +602,8 @@ export function createImportsService(deps: ImportsDeps = {}) {
       if (batch.status === 'VALIDATED') return batch.stats;
       if (batch.status !== 'VALIDATING') return null;
       const mapping = batch.columnMapping ?? {};
-      const headerRow = batch.headerRow ?? 1;
 
-      const { buf, kind } = await loadSource(batch);
-      let date1904 = false;
-      const rows: SourceRow[] = [];
-      for await (const row of readSheetRows(buf, kind, maxRows, (i) => (date1904 = i.date1904))) {
-        if (row.sheetName !== batch.sheetName || row.rowNo <= headerRow) continue;
-        rows.push({ rowNo: row.rowNo - headerRow, cells: row.cells, numFmts: row.numFmts });
-      }
+      const { rows, date1904 } = await dataRows(batch);
 
       const refCache = new Map<string, Promise<OrgRefResult>>();
       const validated = await validateRows(
@@ -629,18 +663,7 @@ export function createImportsService(deps: ImportsDeps = {}) {
           if (locked.status !== 'VALIDATING') return;
           let reportId: string | null = null;
           if (report) {
-            const stored = await files.store(
-              {
-                buffer: report,
-                originalName: `import-errors-${batchId}.xlsx`,
-                mime: MIME.xlsx,
-                prefix: 'import-reports',
-                requiresScan: false,
-                uploadedBy: actorId!,
-                retentionUntil: plusYears(today(), 2),
-              },
-              t,
-            );
+            const stored = await storeReport(batchId, report, actorId!, t);
             reportKey = stored.storageKey;
             reportId = stored.id;
           }
@@ -693,6 +716,169 @@ export function createImportsService(deps: ImportsDeps = {}) {
               status: 'MAPPED',
               step: 'validate',
               message: err instanceof AppError ? err.message : 'The validation job failed',
+            },
+          },
+        );
+      });
+    },
+
+    /**
+     * VALIDATED -> CONFIRMED (under the batch row lock) with the commit job enqueued in the same
+     * transaction. A second confirm finds the batch CONFIRMED: 409 INVALID_STATE, no second job.
+     */
+    async confirm(
+      actorId: string,
+      id: string,
+      input: ConfirmImportInput,
+      meta: RequestMeta,
+    ): Promise<{ jobId: string }> {
+      return sequelize.transaction(async (t) => {
+        const before = await getBatch(id, t, true);
+        if (before.status !== 'VALIDATED') {
+          throw invalidState(
+            `Only a VALIDATED batch can be confirmed; this one is ${before.status}`,
+          );
+        }
+        if (before.version !== input.version) throw staleVersion('import batch');
+        const sensitiveGroups = [...new Set(input.sensitiveGroups)];
+        const jobId = await enqueue(
+          QUEUES.employeeImport,
+          { batchId: id, step: 'commit' },
+          // Not the validate job's key: that job may still be listed as created or retrying.
+          { transaction: t, singletonKey: `${id}:commit`, createdBy: actorId },
+        );
+        const after = await repo.updateBatch(
+          id,
+          {
+            status: 'CONFIRMED',
+            mode: input.mode,
+            sensitiveGroups,
+            reason: input.reason ?? null,
+            confirmedBy: actorId,
+            confirmedAt: new Date(),
+            commitJobId: jobId,
+          },
+          actorId,
+          t,
+        );
+        await record(
+          'import.confirmed',
+          'employee_import_batch',
+          id,
+          actorId,
+          { ...meta, correlationId: id },
+          t,
+          {
+            before: { status: before.status },
+            after: { status: after.status, mode: after.mode, sensitiveGroups, stats: after.stats },
+            reason: input.reason,
+          },
+        );
+        return { jobId };
+      });
+    },
+
+    /**
+     * The commit job: CONFIRMED -> PROCESSING, then {@link commitRows} in chunks (resuming after
+     * the last committed chunk on a retry), then the error report (invalid, duplicate, skipped
+     * and failed rows), the batch totals in `stats.committed`, COMPLETED and import.completed.
+     * Returns what this call did: all zeros for a batch that is already completed.
+     */
+    async commitBatch(
+      batchId: string,
+      onProgress: (pct: number) => Promise<void> = async () => undefined,
+    ): Promise<ImportCommitResult> {
+      const batch = await sequelize.transaction(async (t) => {
+        const b = await repo.findBatch(batchId, t, true);
+        if (b?.status === 'CONFIRMED') {
+          return repo.updateBatch(batchId, { status: 'PROCESSING' }, null, t);
+        }
+        return b?.status === 'PROCESSING' ? b : null;
+      });
+      if (!batch) return emptyCommitResult();
+      const actorId = (batch.confirmedBy ?? batch.updatedBy)!;
+
+      const result = await commitRows({
+        batch,
+        repo,
+        employees,
+        chunkSize: commitChunkSize,
+        today: today(),
+        onChunk: (done, total) => onProgress((done / Math.max(total, 1)) * 90),
+      });
+
+      const failedRows = await repo.reportRows(batchId);
+      let report: Buffer | null = null;
+      if (failedRows.length > 0) {
+        const cells = new Map((await dataRows(batch)).rows.map((r) => [r.rowNo, r.cells]));
+        report = await buildErrorReport(
+          batch.headers ?? [],
+          failedRows.map((r) => ({
+            rowNo: r.rowNo,
+            cells: (cells.get(r.rowNo) ?? []).map(cellToString),
+            status: r.status,
+            codes: r.issues.map((i) => i.code),
+            messages: r.issues.map((i) => i.message),
+          })),
+        );
+      }
+
+      let reportKey: string | undefined;
+      try {
+        await sequelize.transaction(async (t) => {
+          const locked = await getBatch(batchId, t, true);
+          if (locked.status !== 'PROCESSING') return;
+          const totals = await repo.commitTotals(batchId, t);
+          const stored = report ? await storeReport(batchId, report, actorId, t) : null;
+          reportKey = stored?.storageKey;
+          await repo.updateBatch(
+            batchId,
+            {
+              status: 'COMPLETED',
+              completedAt: new Date(),
+              stats: { ...locked.stats!, committed: totals },
+              errorReportFileId: stored?.id ?? null,
+            },
+            null,
+            t,
+          );
+          await record(
+            'import.completed',
+            'employee_import_batch',
+            batchId,
+            actorId,
+            { correlationId: batchId },
+            t,
+            { before: { status: 'PROCESSING' }, after: { status: 'COMPLETED', ...totals } },
+          );
+        });
+      } catch (err) {
+        if (reportKey) await storage.delete(reportKey).catch(() => undefined);
+        throw err;
+      }
+      await onProgress(100);
+      return result;
+    },
+
+    /** The last attempt of a commit job failed: FAILED, audited as import.failed. */
+    async markCommitFailed(batchId: string, err: unknown): Promise<void> {
+      await sequelize.transaction(async (t) => {
+        const batch = await repo.findBatch(batchId, t, true);
+        if (!batch || !['CONFIRMED', 'PROCESSING'].includes(batch.status)) return;
+        await repo.updateBatch(batchId, { status: 'FAILED' }, null, t);
+        await record(
+          'import.failed',
+          'employee_import_batch',
+          batchId,
+          batch.confirmedBy ?? batch.updatedBy,
+          { correlationId: batchId },
+          t,
+          {
+            before: { status: batch.status },
+            after: {
+              status: 'FAILED',
+              step: 'commit',
+              message: err instanceof AppError ? err.message : 'The commit job failed',
             },
           },
         );

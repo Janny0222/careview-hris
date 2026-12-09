@@ -1,6 +1,8 @@
 import type {
   ImportBatchStatus,
+  ImportCommitResult,
   ImportIssueCode,
+  ImportMode,
   ImportRowAction,
   ImportRowStatus,
   ImportStats,
@@ -122,9 +124,16 @@ export interface BatchChanges {
   stats?: ImportStats | null;
   errorReportFileId?: string | null;
   validateJobId?: string | null;
+  mode?: ImportMode | null;
+  sensitiveGroups?: string[];
+  reason?: string | null;
+  commitJobId?: string | null;
+  confirmedBy?: string | null;
+  confirmedAt?: Date | null;
+  completedAt?: Date | null;
 }
 
-const CHANGE_COLUMNS: Record<keyof BatchChanges, { col: string; cast?: string }> = {
+const CHANGE_COLUMNS: Record<keyof BatchChanges, { col: string; cast?: 'jsonb' | 'text[]' }> = {
   status: { col: 'status' },
   sheetName: { col: 'sheet_name' },
   headerRow: { col: 'header_row' },
@@ -135,6 +144,13 @@ const CHANGE_COLUMNS: Record<keyof BatchChanges, { col: string; cast?: string }>
   stats: { col: 'stats', cast: 'jsonb' },
   errorReportFileId: { col: 'error_report_file_id' },
   validateJobId: { col: 'validate_job_id' },
+  mode: { col: 'mode' },
+  sensitiveGroups: { col: 'sensitive_groups', cast: 'text[]' },
+  reason: { col: 'reason' },
+  commitJobId: { col: 'commit_job_id' },
+  confirmedBy: { col: 'confirmed_by' },
+  confirmedAt: { col: 'confirmed_at' },
+  completedAt: { col: 'completed_at' },
 };
 
 export const importsRepository = {
@@ -217,7 +233,12 @@ export const importsRepository = {
     const replacements: Record<string, unknown> = { id, actorId };
     for (const [key, value] of Object.entries(changes)) {
       const { col, cast } = CHANGE_COLUMNS[key as keyof BatchChanges];
-      sets.push(cast ? `${col} = CAST(:c_${key} AS ${cast})` : `${col} = :c_${key}`);
+      if (cast === 'text[]') {
+        // Sent as a JSON array, so an empty list needs no special case.
+        sets.push(`${col} = ARRAY(SELECT jsonb_array_elements_text(CAST(:c_${key} AS jsonb)))`);
+      } else {
+        sets.push(cast ? `${col} = CAST(:c_${key} AS ${cast})` : `${col} = :c_${key}`);
+      }
       replacements[`c_${key}`] = cast ? json(value) : (value ?? null);
     }
     const rows = await sequelize.query<BatchRow>(
@@ -358,6 +379,101 @@ export const importsRepository = {
        FROM salary_history WHERE employee_id = :id ORDER BY valid_from DESC LIMIT 1`,
     );
     return { employment: employment ?? null, status: status ?? null, salary: salary ?? null };
+  },
+
+  /** VALID and WARNING rows the commit has not processed yet. */
+  async countPendingRows(batchId: string): Promise<number> {
+    const [row] = await sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM employee_import_rows
+       WHERE batch_id = :batchId AND status IN ('VALID', 'WARNING') AND committed_at IS NULL`,
+      { replacements: { batchId }, type: QueryTypes.SELECT },
+    );
+    return row?.n ?? 0;
+  },
+
+  /** The next `limit` unprocessed VALID and WARNING rows, locked, in row order. */
+  async pendingRows(
+    batchId: string,
+    limit: number,
+    transaction: Transaction,
+  ): Promise<StoredRow[]> {
+    return sequelize.query<StoredRow>(
+      `SELECT row_no AS "rowNo", employee_no AS "employeeNo", payload_enc AS "payloadEnc", status,
+         action, issues, entity_id AS "entityId"
+       FROM employee_import_rows
+       WHERE batch_id = :batchId AND status IN ('VALID', 'WARNING') AND committed_at IS NULL
+       ORDER BY row_no LIMIT :limit FOR UPDATE`,
+      { replacements: { batchId, limit }, type: QueryTypes.SELECT, transaction },
+    );
+  },
+
+  /** Records what the commit did with a row; `committed_at` marks it processed. */
+  async markRowProcessed(
+    batchId: string,
+    rowNo: number,
+    outcome: {
+      status: ImportRowStatus;
+      action: ImportRowAction;
+      issues: ImportIssue[];
+      entityId: string | null;
+    },
+    transaction: Transaction,
+  ): Promise<void> {
+    await sequelize.query(
+      `UPDATE employee_import_rows SET status = :status, action = :action,
+         issues = CAST(:issues AS jsonb), entity_id = :entityId, committed_at = now()
+       WHERE batch_id = :batchId AND row_no = :rowNo`,
+      {
+        replacements: { batchId, rowNo, ...outcome, issues: JSON.stringify(outcome.issues) },
+        transaction,
+      },
+    );
+  },
+
+  /** A live employee's id by number, or null. */
+  async liveEmployeeId(employeeNo: string, transaction: Transaction): Promise<string | null> {
+    const rows = await sequelize.query<{ id: string }>(
+      'SELECT id FROM employees WHERE employee_no = :employeeNo AND archived_at IS NULL',
+      { replacements: { employeeNo }, type: QueryTypes.SELECT, transaction },
+    );
+    return rows[0]?.id ?? null;
+  },
+
+  /**
+   * Batch totals from the processed rows, so they cover every commit attempt: committed rows
+   * keep their status and are counted by action (an update that wrote nothing is NONE); a row
+   * the commit failed is INVALID with `committed_at` set.
+   */
+  async commitTotals(batchId: string, transaction: Transaction): Promise<ImportCommitResult> {
+    const [row] = await sequelize.query<ImportCommitResult>(
+      `SELECT
+         count(*) FILTER (WHERE done AND ok AND action = 'CREATE')::int AS created,
+         count(*) FILTER (WHERE done AND ok AND action = 'UPDATE')::int AS updated,
+         count(*) FILTER (WHERE done AND ok AND action = 'NONE')::int AS unchanged,
+         count(*) FILTER (WHERE status = 'SKIPPED')::int AS skipped,
+         count(*) FILTER (WHERE done AND status = 'INVALID')::int AS failed,
+         (SELECT count(*)::int FROM salary_history s
+            JOIN employee_import_rows u ON u.entity_id = s.employee_id
+           WHERE s.import_batch_id = :batchId AND u.batch_id = :batchId
+             AND u.action = 'UPDATE' AND u.committed_at IS NOT NULL) AS "salaryChangesApplied"
+       FROM (SELECT status, action, committed_at IS NOT NULL AS done,
+               status IN ('VALID', 'WARNING') AS ok
+             FROM employee_import_rows WHERE batch_id = :batchId) r`,
+      { replacements: { batchId }, type: QueryTypes.SELECT, transaction },
+    );
+    return row!;
+  },
+
+  /** Rows for the error report: invalid (including failed at commit), duplicate and skipped. */
+  async reportRows(
+    batchId: string,
+  ): Promise<{ rowNo: number; status: ImportRowStatus; issues: ImportIssue[] }[]> {
+    return sequelize.query(
+      `SELECT row_no AS "rowNo", status, issues FROM employee_import_rows
+       WHERE batch_id = :batchId AND status IN ('INVALID', 'DUPLICATE', 'SKIPPED')
+       ORDER BY row_no`,
+      { replacements: { batchId }, type: QueryTypes.SELECT },
+    );
   },
 
   async listProfiles(): Promise<ProfileRow[]> {

@@ -5,6 +5,7 @@ import {
   createDocumentSchema,
   updateDocumentSchema,
   cancelImportSchema,
+  confirmImportSchema,
   createMappingProfileSchema,
   importMappingSchema,
   importRowsQuerySchema,
@@ -595,6 +596,19 @@ export const routeRegistry: readonly RouteSpec[] = [
       description:
         'From MAPPED only (409 INVALID_STATE otherwise). Sets VALIDATING and answers 202 { jobId }; poll GET /jobs/:id, then the batch.',
       params: idParam,
+      status: 202,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/confirm',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Confirm a validated batch and start the commit job',
+      description:
+        'From VALIDATED only (409 INVALID_STATE otherwise, including a second confirm); 409 VERSION_CONFLICT on a stale version. mode CREATE_ONLY skips rows of existing employees, UPDATE_ONLY skips new ones. Salary, gov ID and status changes on update rows apply only when their sensitiveGroups entry is ticked (otherwise the row gets SENSITIVE_SKIPPED); ticking any needs a reason of at least 10 characters (400). Sets CONFIRMED, audits import.confirmed and answers 202 { jobId }.',
+      params: idParam,
+      body: confirmImportSchema,
       status: 202,
     },
   },

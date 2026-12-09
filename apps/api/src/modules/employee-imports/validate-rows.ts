@@ -344,15 +344,15 @@ async function diffFor(
 const ASSIGNMENT_FIELDS = Object.keys(REF_FIELDS) as RefField[];
 
 /**
- * Effective-date rules for each dated group the row gives a value for, changed or not:
- * - a date earlier than the latest row's `valid_from` is EFFECTIVE_DATE_CONFLICT (a repeat or a
- *   revert of a future-dated value is reported, never silently dropped);
- * - a group that changes needs its date (Effective Date, or Salary Effective Date).
+ * Effective-date rules for each dated group that changes compared with its latest history row:
+ * - a date earlier than the latest row's `valid_from` is EFFECTIVE_DATE_CONFLICT (a revert of a
+ *   future-dated value counts as a change, so it is reported, never silently dropped);
+ * - the change needs its date (Effective Date, or Salary Effective Date).
+ * An unchanged group writes nothing at commit, so its date is not checked: re-importing a full
+ * masterlist that still carries the original effective dates is valid.
  */
 function checkUpdateDates(n: Normalized, diff: DiffEntry[], latest: LatestHistory): void {
   const changed = new Set(diff.map((d) => d.field as string));
-  const given = (fields: readonly ImportFieldKey[]) =>
-    fields.some((f) => n.values[f] !== undefined);
   const groups = [
     {
       fields: ASSIGNMENT_FIELDS,
@@ -380,11 +380,11 @@ function checkUpdateDates(n: Normalized, diff: DiffEntry[], latest: LatestHistor
     n.issues.push(fieldIssue(code, field));
   };
   for (const g of groups) {
-    if (!given(g.fields)) continue;
+    if (!g.fields.some((f) => changed.has(f))) continue;
     const date = str(n.values[g.dateField]);
     if (date !== undefined) {
       if (g.latestFrom && date < g.latestFrom) report('EFFECTIVE_DATE_CONFLICT', g.dateField);
-    } else if (g.fields.some((f) => changed.has(f)) && !n.present.has(g.dateField)) {
+    } else if (!n.present.has(g.dateField)) {
       report(g.missing, g.dateField);
     }
   }

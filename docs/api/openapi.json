@@ -5197,6 +5197,131 @@
         }
       }
     },
+    "/api/v1/employee-imports/{id}/confirm": {
+      "post": {
+        "summary": "Confirm a validated batch and start the commit job",
+        "description": "From VALIDATED only (409 INVALID_STATE otherwise, including a second confirm); 409 VERSION_CONFLICT on a stale version. mode CREATE_ONLY skips rows of existing employees, UPDATE_ONLY skips new ones. Salary, gov ID and status changes on update rows apply only when their sensitiveGroups entry is ticked (otherwise the row gets SENSITIVE_SKIPPED); ticking any needs a reason of at least 10 characters (400). Sets CONFIRMED, audits import.confirmed and answers 202 { jobId }.",
+        "tags": [
+          "employee-imports"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "employee:import",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "CREATE_ONLY",
+                      "UPDATE_ONLY",
+                      "UPSERT"
+                    ]
+                  },
+                  "sensitiveGroups": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "salary",
+                        "govIds",
+                        "status"
+                      ]
+                    },
+                    "maxItems": 3,
+                    "default": []
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 500
+                  },
+                  "acknowledgeWarnings": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "mode",
+                  "acknowledgeWarnings",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/employee-imports/{id}/rows": {
       "get": {
         "summary": "Staged rows with their issues (UPDATE rows carry a diff; gov IDs as last 4 only)",
