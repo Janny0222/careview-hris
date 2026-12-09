@@ -1,0 +1,35 @@
+import type { QueryInterface } from 'sequelize';
+import * as m0001 from './0001-extensions-and-grants.ts';
+import * as m0002 from './0002-identity.ts';
+import * as m0003 from './0003-company-settings.ts';
+import * as m0004 from './0004-jobs-progress.ts';
+import * as m0005 from './0005-audit.ts';
+import * as m0006 from './0006-session-scope.ts';
+import * as m0007 from './0007-activation.ts';
+import * as m0008 from './0008-user-activated-at.ts';
+import * as m0009 from './0009-seed-company-settings.ts';
+
+type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
+
+export interface MigrationModule {
+  /** The source filename; this is the name recorded in `schema_migrations`, so never rename it. */
+  name: string;
+  up: MigrationFn;
+  down: MigrationFn;
+}
+
+/**
+ * Every migration, in order. Statically imported so the bundled `dist/` build carries them
+ * (a filesystem glob would not). A test checks this list against the files in this folder.
+ */
+export const migrations: readonly MigrationModule[] = [
+  { ...m0001, name: '0001-extensions-and-grants.ts' },
+  { ...m0002, name: '0002-identity.ts' },
+  { ...m0003, name: '0003-company-settings.ts' },
+  { ...m0004, name: '0004-jobs-progress.ts' },
+  { ...m0005, name: '0005-audit.ts' },
+  { ...m0006, name: '0006-session-scope.ts' },
+  { ...m0007, name: '0007-activation.ts' },
+  { ...m0008, name: '0008-user-activated-at.ts' },
+  { ...m0009, name: '0009-seed-company-settings.ts' },
+];

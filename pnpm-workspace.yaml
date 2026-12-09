@@ -1,0 +1,9 @@
+packages:
+  - packages/*
+  - apps/*
+
+# Dependencies allowed to run install scripts (pnpm >= 11). Anything unlisted fails install.
+allowBuilds:
+  argon2: true # native module: fetches/builds the platform binary
+  esbuild: true # verifies/installs the platform binary used by tsx and tsup
+  '@scarf/scarf': false # install telemetry; not needed

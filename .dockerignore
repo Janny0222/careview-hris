@@ -1,0 +1,15 @@
+# Build context is the repo root (see infrastructure/docker/*.Dockerfile).
+**/node_modules
+**/dist
+**/coverage
+.git
+.github
+.superpowers
+.remember
+playwright-report
+test-results
+e2e
+docs
+**/.env
+**/.env.*
+infrastructure/backup

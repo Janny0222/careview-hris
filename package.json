@@ -1,0 +1,34 @@
+{
+  "name": "careview-hris",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=24 <27"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @careview/api --filter @careview/web dev",
+    "dev:worker": "pnpm --filter @careview/api worker",
+    "build": "pnpm -r build",
+    "lint": "eslint .",
+    "typecheck": "pnpm -r typecheck && tsc -p e2e/tsconfig.json",
+    "test": "vitest run",
+    "db:up": "docker compose -f infrastructure/compose/docker-compose.dev.yml up -d",
+    "db:migrate": "pnpm --filter @careview/api db:migrate",
+    "audit:verify": "pnpm --filter @careview/api audit:verify",
+    "db:seed:demo": "pnpm --filter @careview/api db:seed:demo",
+    "e2e": "node e2e/run.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^24.0.0",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "otplib": "^13.6.0",
+    "prettier": "^3.0.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^5.0.0"
+  }
+}

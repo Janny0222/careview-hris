@@ -1,0 +1,104 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express, { type RequestHandler } from 'express';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import type { Logger } from 'pino';
+import type { Sequelize } from 'sequelize';
+import { env as defaultEnv, type Env } from './config/env.ts';
+import { sequelize as defaultSequelize } from './db/sequelize.ts';
+import { csrf } from './middleware/csrf.ts';
+import { errorHandler } from './middleware/error-handler.ts';
+import { notFound } from './middleware/not-found.ts';
+import { auditContext } from './middleware/audit-context.ts';
+import { createLoginRateLimiter } from './middleware/rate-limit.ts';
+import { requestId } from './middleware/request-id.ts';
+import {
+  authRoutes,
+  authService as defaultAuthService,
+  type AuthService,
+} from './modules/auth/index.ts';
+import { createMfaService, mfaRoutes, type MfaService } from './modules/auth/index.ts';
+import { createAuthenticate } from './middleware/authenticate.ts';
+import { auditRoutes } from './modules/audit/index.ts';
+import { companyRoutes, settingsRoutes, settingsService } from './modules/settings/index.ts';
+import { jobsRoutes } from './modules/jobs/jobs.routes.ts';
+import { rbacService } from './modules/rbac/index.ts';
+import {
+  activationRoutes,
+  createUsersService,
+  rolesRoutes,
+  usersRoutes,
+  type UsersService,
+} from './modules/users/index.ts';
+import { docsRoutes } from './openapi/docs-routes.ts';
+import { createRouteBinder } from './routes/route-binder.ts';
+import { healthRoutes } from './modules/health/health.routes.ts';
+import { logger as defaultLogger } from './utils/logger.ts';
+
+export { PUBLIC_ROUTES, routeRegistry, type RouteSpec } from './routes/registry.ts';
+
+export interface AppDeps {
+  /** Validated environment; tests inject one (e.g. NODE_ENV=production) instead of mutating process.env. */
+  env?: Env;
+  logger?: Logger;
+  /** Database used by /readyz; defaults to the app instance. */
+  sequelize?: Sequelize;
+  /** Auth service; tests inject one with a controllable clock. */
+  authService?: AuthService;
+  /** MFA service; defaults to one sharing the auth service's clock. */
+  mfaService?: MfaService;
+  /** User admin service; defaults to one sharing the auth service's clock. */
+  usersService?: UsersService;
+  /**
+   * Rate limiter for POST /api/v1/auth/login. Defaults to a fresh in-memory limiter per app, so
+   * each createApp() call (and each test) has its own counters.
+   */
+  loginRateLimiter?: RequestHandler;
+  /** Mounts extra routes before 404 handling (used by tests). */
+  extraRoutes?: (router: express.Router) => void;
+}
+
+export function createApp(deps: AppDeps = {}): express.Express {
+  const env = deps.env ?? defaultEnv;
+  const logger = deps.logger ?? defaultLogger;
+  const app = express();
+  app.disable('x-powered-by');
+  // Behind nginx (TRUST_PROXY=1) so req.ip, the login rate limiter and audit actor_ip see the client.
+  if (env.TRUST_PROXY !== false) app.set('trust proxy', env.TRUST_PROXY);
+  app.use(helmet());
+  app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+  app.use(express.json({ limit: '1mb' }));
+  app.use(cookieParser());
+  app.use(requestId);
+  app.use(auditContext);
+  app.use(pinoHttp({ logger, genReqId: (req) => req.id }));
+  app.use(healthRoutes(deps.sequelize ?? defaultSequelize));
+  // API docs: never in production.
+  if (env.NODE_ENV !== 'production') app.use(docsRoutes());
+  app.use('/api/v1', csrf);
+  const authService = deps.authService ?? defaultAuthService;
+  const mfaService = deps.mfaService ?? createMfaService({ auth: authService });
+  const usersService = deps.usersService ?? createUsersService({ now: authService.now });
+  const loginRateLimiter = deps.loginRateLimiter ?? createLoginRateLimiter();
+  // Every /api/v1 route is mounted through the binder: guards come from routeRegistry.
+  const routes = createRouteBinder(app, createAuthenticate(authService));
+  routes.mount('/api/v1/auth', (r) => authRoutes(r, authService, loginRateLimiter));
+  routes.mount('/api/v1/auth', (r) => activationRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/auth/mfa', (r) => mfaRoutes(r, mfaService));
+  routes.mount('/api/v1/users', (r) => usersRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/roles', (r) => rolesRoutes(r, usersService, rbacService));
+  routes.mount('/api/v1/company', (r) => companyRoutes(r, settingsService));
+  routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
+  routes.mount('/api/v1/jobs', (r) => jobsRoutes(r));
+  routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
+  routes.assertComplete();
+  if (deps.extraRoutes) {
+    const router = express.Router();
+    deps.extraRoutes(router);
+    app.use(router);
+  }
+  app.use(notFound);
+  app.use(errorHandler(logger));
+  return app;
+}

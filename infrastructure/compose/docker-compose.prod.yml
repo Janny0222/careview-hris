@@ -1,0 +1,92 @@
+# Production stack. Secrets come from three gitignored env files next to this one, each given
+# only to the services that need it (start from the matching .example):
+#   .env.production.db      postgres superuser + role passwords   -> postgres only
+#   .env.production.app     app role URL + app secrets            -> api, worker, migrate
+#   .env.production.migrate migrator (DDL) URL                    -> migrate only
+# Run from the repo root:
+#   docker compose -f infrastructure/compose/docker-compose.prod.yml up -d --build
+# Postgres is NOT published on the host; only web is: HTTPS on WEB_HTTPS_PORT (default 8443)
+# and HTTP on WEB_PORT (default 8080; /healthz only, everything else 301s to https). In
+# production set WEB_HTTPS_PORT=443 and WEB_PORT=80 so the redirect lands on the default port.
+# TLS certificates: CERTS_DIR (default infrastructure/certs, gitignored) must hold fullchain.pem
+# and privkey.pem; it is mounted read-only into nginx.
+name: careview-prod
+
+x-api: &api
+  build:
+    context: ../..
+    dockerfile: infrastructure/docker/api.Dockerfile
+  image: careview-api:local
+  env_file: .env.production.app
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:18
+    env_file: .env.production.db
+    volumes:
+      - pgdata:/var/lib/postgresql
+      # Same roles/databases init as dev; passwords come from the env file.
+      - ../docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP, not the socket: during initdb only the temporary socket-only server is up, and
+      # migrate connects over TCP.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres -d careview']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    <<: *api
+    command: ['node', 'dist/migrate-cli.js']
+    env_file: [.env.production.app, .env.production.migrate]
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *api
+    command: ['node', '--enable-source-maps', 'dist/server.js']
+    environment:
+      TRUST_PROXY: '1' # exactly one proxy hop: the web (nginx) container
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:4000/readyz']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  worker:
+    <<: *api
+    command: ['node', '--enable-source-maps', 'dist/worker.js']
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/web.Dockerfile
+    image: careview-web:local
+    ports:
+      - '${WEB_HTTPS_PORT:-8443}:443'
+      - '${WEB_PORT:-8080}:80'
+    volumes:
+      - ${CERTS_DIR:-../certs}:/etc/nginx/certs:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1/healthz']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+volumes:
+  pgdata:
