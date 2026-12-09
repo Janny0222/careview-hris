@@ -11,6 +11,7 @@ import * as m0009 from './0009-seed-company-settings.ts';
 import * as m0010 from './0010-audit-prev-hash-unique.ts';
 import * as m0011 from './0011-phase3-permissions-settings.ts';
 import * as m0012 from './0012-organization.ts';
+import * as m0013 from './0013-employees.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -38,4 +39,5 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0010, name: '0010-audit-prev-hash-unique.ts' },
   { ...m0011, name: '0011-phase3-permissions-settings.ts' },
   { ...m0012, name: '0012-organization.ts' },
+  { ...m0013, name: '0013-employees.ts' },
 ];

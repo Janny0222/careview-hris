@@ -5,7 +5,7 @@ import type {
   ListUsersQuery,
   UpdateUserInput,
 } from '@careview/validation';
-import { UniqueConstraintError } from 'sequelize';
+import { ForeignKeyConstraintError, UniqueConstraintError } from 'sequelize';
 import { env } from '../../config/env.ts';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
@@ -65,8 +65,13 @@ const notFound = () => new AppError(404, 'NOT_FOUND', 'User not found');
 const invalidToken = () =>
   new AppError(400, 'INVALID_TOKEN', 'This activation link is invalid or has expired');
 
-/** Maps unique violations (email, employee_id) to 409 CONFLICT. */
+/** Maps unique violations (email, employee_id) to 409 CONFLICT and an unknown employee to 400. */
 function conflictOnUnique(err: unknown): never {
+  if (err instanceof ForeignKeyConstraintError) {
+    throw new AppError(400, 'VALIDATION_FAILED', 'The linked employee does not exist', {
+      field: 'employeeId',
+    });
+  }
   if (err instanceof UniqueConstraintError) {
     const field = Object.keys(err.fields ?? {}).includes('employee_id') ? 'employeeId' : 'email';
     throw new AppError(409, 'CONFLICT', `A user with this ${field} already exists`, { field });

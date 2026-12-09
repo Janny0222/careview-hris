@@ -538,8 +538,21 @@ describe('user administration', () => {
     const app = createApp();
     const sa = await actorWith(['SUPER_ADMIN']);
     const u = await createUser(['EMPLOYEE'], 'old@example.test');
-    const employeeId = '0190a000-0000-7000-8000-000000000001';
+    // users.employee_id is a foreign key now: an unknown id is a 400, a real employee links.
     let res = await call(app, sa, 'PATCH', `/api/v1/users/${u.id}`, {
+      employeeId: '0190a000-0000-7000-8000-000000000001',
+      version: 1,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    const [emp] = (
+      await testSequelize.query(
+        `INSERT INTO employees (employee_no, last_name, first_name, company_id, date_hired)
+         VALUES ('RB1', 'Doe', 'Sam', (SELECT id FROM companies LIMIT 1), '2024-01-01') RETURNING id`,
+      )
+    )[0] as { id: string }[];
+    const employeeId = emp!.id;
+    res = await call(app, sa, 'PATCH', `/api/v1/users/${u.id}`, {
       email: 'New@Example.test',
       employeeId,
       version: 1,
