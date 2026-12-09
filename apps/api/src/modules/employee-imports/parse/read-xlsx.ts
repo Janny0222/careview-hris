@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 import ExcelJS from 'exceljs';
-import { unzipSync, zipSync, type Zippable } from 'fflate';
+import { Unzip, UnzipInflate, UnzipPassThrough, unzipSync, zipSync, type Zippable } from 'fflate';
 import { AppError } from '../../../utils/app-error.ts';
 import { cellValue, type CellValue } from './text.ts';
 
@@ -20,20 +20,73 @@ export interface XlsxRow {
 const reject = (message: string) => new AppError(422, 'FILE_REJECTED', message);
 
 /**
- * Reads the zip directory only (nothing is inflated except `xl/workbook.xml`): the declared
- * uncompressed total, and whether the workbook uses the 1904 date system.
+ * Inflates every entry in a streaming pass, discarding the output, and counts the bytes that
+ * really come out. The sizes a zip declares are attacker-controlled, so they are only compared
+ * with the truth: an entry whose real size differs from its declared size, or a total over the
+ * limit, is rejected (the pass aborts as soon as the limit is crossed, so memory stays flat).
  */
-export function inspectXlsx(buf: Buffer): { date1904: boolean; uncompressedBytes: number } {
-  let uncompressedBytes = 0;
-  let workbook: Uint8Array | undefined;
+function verifyInflatedSize(buf: Buffer, limit: number): number {
+  const declared = new Map<string, number>();
   try {
-    const files = unzipSync(buf, {
+    unzipSync(buf, {
       filter: (f) => {
-        uncompressedBytes += f.originalSize;
-        return f.name === 'xl/workbook.xml';
+        declared.set(f.name, f.originalSize);
+        return false;
       },
     });
-    workbook = files['xl/workbook.xml'];
+  } catch {
+    throw reject('The file is not a valid .xlsx workbook');
+  }
+  let total = 0;
+  let failure: AppError | null = null;
+  const actual = new Map<string, number>();
+  try {
+    const unzip = new Unzip((file) => {
+      actual.set(file.name, 0);
+      file.ondata = (err, chunk) => {
+        if (err) throw err;
+        total += chunk.length;
+        actual.set(file.name, actual.get(file.name)! + chunk.length);
+        if (total > limit) {
+          failure = reject('The file is too large when unpacked');
+          throw failure;
+        }
+      };
+      file.start();
+    });
+    unzip.register(UnzipInflate);
+    unzip.register(UnzipPassThrough);
+    const CHUNK = 64 * 1024;
+    for (let i = 0; i < buf.length; i += CHUNK) {
+      unzip.push(buf.subarray(i, Math.min(i + CHUNK, buf.length)), i + CHUNK >= buf.length);
+    }
+  } catch (err) {
+    if (failure) throw failure;
+    if (err instanceof AppError) throw err;
+    throw reject('The file is not a valid .xlsx workbook');
+  }
+  for (const [name, size] of declared) {
+    if (name.endsWith('/')) continue;
+    if (actual.get(name) !== size) throw reject('The file is corrupt (entry size mismatch)');
+  }
+  for (const name of actual.keys()) {
+    if (!declared.has(name)) throw reject('The file is corrupt (entry mismatch)');
+  }
+  return total;
+}
+
+/**
+ * Checks the real inflated size (see `verifyInflatedSize`), then reads whether the workbook uses
+ * the 1904 date system. Over the limit or a lying size gives `FILE_REJECTED`.
+ */
+export function inspectXlsx(
+  buf: Buffer,
+  maxUncompressedBytes: number = MAX_UNCOMPRESSED_BYTES,
+): { date1904: boolean; uncompressedBytes: number } {
+  const uncompressedBytes = verifyInflatedSize(buf, maxUncompressedBytes);
+  let workbook: Uint8Array | undefined;
+  try {
+    workbook = unzipSync(buf, { filter: (f) => f.name === 'xl/workbook.xml' })['xl/workbook.xml'];
   } catch {
     throw reject('The file is not a valid .xlsx workbook');
   }
@@ -87,8 +140,8 @@ export async function* readXlsx(
   opts: { maxRows: number; maxUncompressedBytes?: number },
 ): AsyncGenerator<XlsxRow> {
   const limit = opts.maxUncompressedBytes ?? MAX_UNCOMPRESSED_BYTES;
-  const { uncompressedBytes } = inspectXlsx(buf);
-  if (uncompressedBytes > limit) throw reject('The file is too large when unpacked');
+  // Real inflated size is verified before ExcelJS (or the repack below) sees any of the data.
+  inspectXlsx(buf, limit);
 
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([ensureReadableOrder(buf)]), {
     worksheets: 'emit',

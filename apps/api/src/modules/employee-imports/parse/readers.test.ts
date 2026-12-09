@@ -5,10 +5,12 @@ import ExcelJS from 'exceljs';
 import { zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import {
+  FIXTURE_BASELINE_EMPLOYEES,
   FIXTURE_DATA_ROWS,
   FIXTURE_EXPECTED,
   FIXTURE_HEADER_ROW,
   FIXTURE_SHEET,
+  FIXTURE_UNKNOWN_DEPARTMENT,
 } from '../../../../tests/fixtures/employee-import-contract.ts';
 import { parseDateCell } from './dates.ts';
 import { buildErrorReport } from './error-report.ts';
@@ -100,9 +102,43 @@ describe('readXlsx', () => {
       46: ['INVALID_MONEY'],
       47: ['REQUIRED'],
     });
-    const c = FIXTURE_EXPECTED.counts;
-    expect(c.valid + c.warning + c.invalid).toBe(c.total);
-    // The remaining invalid rows are duplicates, which validation (Task 8) detects.
+    // Derive the contract counts from the parsed rows (cell-level issues here, the in-file
+    // duplicate and known-baseline checks as validation would do them).
+    const baselineNos = new Set<string>(FIXTURE_BASELINE_EMPLOYEES.map((b) => b.employeeNo));
+    const baselineSss = new Set<string>(
+      FIXTURE_BASELINE_EMPLOYEES.flatMap((b) => ('sss' in b ? [b.sss] : [])),
+    );
+    const noOf = (r: XlsxRow) =>
+      parseEmployeeNoCell(r.cells[0]!, { numFmt: r.numFmts[0], padLength: 4 }).value;
+    const seen = new Map<string, number>();
+    data.forEach((r) => seen.set(noOf(r), (seen.get(noOf(r)) ?? 0) + 1));
+    const derived = { total: 0, valid: 0, warning: 0, invalid: 0, duplicate: 0, new: 0, update: 0 };
+    data.forEach((r, idx) => {
+      const n = idx + 1;
+      derived.total++;
+      const sss = parseGovId('sss', r.cells[col('sss')] ?? null);
+      const isUpdate = baselineNos.has(noOf(r));
+      if ((seen.get(noOf(r)) ?? 0) > 1) {
+        derived.duplicate++;
+        return;
+      }
+      if (
+        issues[n]?.some((c) => c !== 'NUMERIC_EMPLOYEE_NO') ||
+        (sss.ok && baselineSss.has(sss.digits) && !isUpdate) ||
+        r.cells[col('department')] === FIXTURE_UNKNOWN_DEPARTMENT
+      ) {
+        derived.invalid++;
+        return;
+      }
+      // new/update count only the rows that will be acted on (valid or warning)
+      if (isUpdate) derived.update++;
+      else derived.new++;
+      if (issues[n]) derived.warning++;
+      else derived.valid++;
+    });
+    expect(derived).toEqual(FIXTURE_EXPECTED.counts);
+    expect(FIXTURE_EXPECTED.invalidRows).toHaveLength(derived.invalid);
+    expect(FIXTURE_EXPECTED.duplicateRows).toHaveLength(derived.duplicate);
     expect(data.filter((r) => String(r.cells[0]) === '0049')).toHaveLength(2);
     expect(data[47]!.cells[col('sss')]).toBe('34-1234567-8');
     expect(new Set(data.slice(0, 36).map((r) => String(r.cells[col('sss')]))).size).toBe(36);
@@ -135,8 +171,47 @@ describe('readXlsx', () => {
     });
     const bomb = Buffer.from(zipSync({ 'xl/big.bin': new Uint8Array(101 * 1024 * 1024) }));
     expect(bomb.length).toBeLessThan(1024 * 1024);
-    expect(inspectXlsx(bomb).uncompressedBytes).toBeGreaterThan(100 * 1024 * 1024);
+    expect(() => inspectXlsx(bomb)).toThrowError(/too large/);
     await expect(collect(bomb)).rejects.toMatchObject({ status: 422, code: 'FILE_REJECTED' });
+  });
+
+  describe('lying size fields', () => {
+    /** Patch the declared uncompressed size in the local and central headers. */
+    function lie(zip: Uint8Array, size: number): Buffer {
+      const b = Buffer.from(zip);
+      for (let i = 0; i + 30 < b.length; i++) {
+        if (b.readUInt32LE(i) === 0x04034b50) b.writeUInt32LE(size, i + 22);
+        if (b.readUInt32LE(i) === 0x02014b50) b.writeUInt32LE(size, i + 24);
+      }
+      return b;
+    }
+    const zeros = (mib: number) => new Uint8Array(mib * 1024 * 1024);
+
+    it('counts the bytes really inflated, not the declared size', async () => {
+      const crafted = lie(zipSync({ 'xl/sharedStrings.xml': zeros(3) }), 10);
+      expect(() => inspectXlsx(crafted, 1024 * 1024)).toThrowError(
+        expect.objectContaining({ status: 422, code: 'FILE_REJECTED' }),
+      );
+      const opts = { maxRows: 10, maxUncompressedBytes: 1024 * 1024 };
+      await expect(
+        (async () => {
+          for await (const _ of readXlsx(crafted, opts)) void _;
+        })(),
+      ).rejects.toMatchObject({ code: 'FILE_REJECTED' });
+    });
+
+    it('rejects a size mismatch even when under the limit (no silent truncation)', async () => {
+      const crafted = lie(zipSync({ 'xl/worksheets/sheet1.xml': zeros(1) }), 10);
+      expect(() => inspectXlsx(crafted)).toThrowError(/size mismatch/);
+      await expect(collect(crafted)).rejects.toMatchObject({ code: 'FILE_REJECTED' });
+    });
+
+    it('rejects a lying workbook that needs the repack path', async () => {
+      const wb = new ExcelJS.Workbook();
+      wb.addWorksheet('S').addRow(['a', 'b']); // ExcelJS puts workbook.xml last: repack path
+      const crafted = lie(await wb.xlsx.writeBuffer().then((x) => Buffer.from(x)), 5);
+      await expect(collect(crafted)).rejects.toMatchObject({ code: 'FILE_REJECTED' });
+    });
   });
 
   it('rejects something that is not a workbook', async () => {

@@ -72,7 +72,9 @@ export const FIXTURE_DATA_ROWS = 50;
  */
 export const FIXTURE_EXPECTED = {
   /** Rows that are valid as new (rows 1-38) or as updates (39-42) under the default settings. */
-  invalidRows: [43, 44, 45, 46, 47, 48, 49, 50],
+  invalidRows: [43, 44, 45, 46, 47, 48],
+  /** Rows 49-50 repeat employee number 0049: status DUPLICATE (not INVALID), code DUPLICATE_IN_FILE. */
+  duplicateRows: [49, 50],
   /** Rows 37-38 have a General numeric employee number: NUMERIC_EMPLOYEE_NO while padLength is 0. */
   numericEmployeeNoRows: [37, 38],
   /** The first code each invalid row must carry. */
@@ -90,7 +92,8 @@ export const FIXTURE_EXPECTED = {
   updateRows: [39, 40, 41, 42],
   /** Row 39/40 changes a salary from 2027-01-01 / 2027-01-16: one new salary history row each. */
   salaryChangeRows: [39, 40],
-  counts: { total: 50, valid: 40, warning: 2, invalid: 8 },
+  /** The Task 8 stats shape: duplicates are their own status. */
+  counts: { total: 50, valid: 40, warning: 2, invalid: 6, duplicate: 2, new: 38, update: 4 },
 } as const;
 
 /** The e2e fixture: 5 valid, upsert-safe rows. */
