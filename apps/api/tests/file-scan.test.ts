@@ -188,7 +188,8 @@ describe('file-scan job', () => {
     const done = await waitForSettled(row.id);
     expect(done.scanStatus).toBe('INFECTED');
     expect(done.scanSignature).toBe('Fake.Malware.Test');
-    expect(await storage.exists(done.storageKey)).toBe(false);
+    // The verdict commits first and the blob is deleted right after: wait for the delete.
+    await expect.poll(() => storage.exists(done.storageKey), { timeout: 10_000 }).toBe(false);
     await expect(files.openForDownload(row.id)).rejects.toMatchObject({
       status: 409,
       code: 'FILE_NOT_AVAILABLE',
