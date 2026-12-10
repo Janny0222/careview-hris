@@ -39,6 +39,7 @@ const CompanySettingsPage = lazyPage(
   'CompanySettingsPage',
 );
 const OrgPage = lazyPage(() => import('@/features/org/OrgPage'), 'OrgPage');
+const EmployeesPage = lazyPage(() => import('@/features/employees/EmployeesPage'), 'EmployeesPage');
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -120,6 +121,15 @@ const pages: RouteObject[] = [
             path: '/hr/org/:kind',
             element: (
               <RequirePermission permission="org:read">{inShell(<OrgPage />)}</RequirePermission>
+            ),
+          },
+          {
+            // One route for the directory and the open record, so the filters survive the drawer.
+            path: '/employees/:employeeNo?',
+            element: (
+              <RequirePermission permission="employee:read:directory">
+                {inShell(<EmployeesPage />)}
+              </RequirePermission>
             ),
           },
           {

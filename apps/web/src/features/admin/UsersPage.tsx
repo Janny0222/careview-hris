@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleSlash, MoreHorizontal, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { EmptyState, FormAlert, InlineLoader, PageHeader } from '@/components/app/common';
 import { NativeSelect } from '@/components/app/fields';
 import { Badge } from '@/components/ui/badge';
@@ -21,6 +21,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { usePermission } from '@/features/auth/api';
+import { useDebounced } from '@/hooks/useDebounced';
 import { formatDateTime } from '@/lib/format';
 import { ROLE_LABELS } from '@/lib/roles';
 import { toApiError } from '@/services/http';
@@ -28,15 +29,6 @@ import { useUsers, type UserDto, type UsersQuery } from './api';
 import { ChangeRolesDialog, CreateUserDialog, UserStatusDialog } from './UserDialogs';
 
 const PAGE_SIZE = 25;
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(value), ms);
-    return () => clearTimeout(t);
-  }, [value, ms]);
-  return debounced;
-}
 
 export function StatusBadge({ status }: { status: UserDto['status'] }) {
   return status === 'ACTIVE' ? (
