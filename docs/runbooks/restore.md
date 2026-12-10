@@ -31,9 +31,18 @@ BACKUP_AGE_RECIPIENT=age1... BACKUP_DIR=/srv/careview-backups infrastructure/bac
 - `pg_dump -Fc` of `careview` runs inside the postgres container (`docker compose exec -T`)
   and is piped through `age -r` into `$BACKUP_DIR/careview-YYYYmmdd-HHMM.dump.age`
   (written as `.partial`, renamed when complete).
+- Then the private file store (`FILE_STORAGE_DIR` of the `api` container, the `files` volume:
+  201 documents, import uploads and import error reports) is listed, counted and archived with
+  `tar` inside the container, and piped through `age -r` into
+  `$BACKUP_DIR/careview-files-YYYYmmdd-HHMM.tar.age` (same timestamp as the dump). It runs
+  *after* the dump, so every blob a dumped `files` row points at is in the archive. The
+  documents hold employee PII; the archive is only ever written encrypted.
 - Appends to `$BACKUP_DIR/backup.log`: file, size, audit row count, the audit chain head hash
-  (read *before* the dump, so it must be inside it) and the duration.
-- Retention: keeps the newest `BACKUP_KEEP` files (default 14 = two weeks of dailies).
+  (read *before* the dump, so it must be inside it), the files archive name, its file count
+  (`files_count`) and size, and the duration.
+- Retention: keeps the newest `BACKUP_KEEP` dumps and the newest `BACKUP_KEEP` files archives
+  (default 14 = two weeks of dailies).
+- The `api` service must be running (the archive is read through `docker compose exec api`).
 - Schedule it with cron/systemd at a quiet hour, e.g. `15 1 * * *`, and copy `$BACKUP_DIR`
   off the host (it is encrypted, so plain object storage is fine).
 
@@ -48,7 +57,11 @@ It starts a throwaway `postgres:18` container on its own network, creates the ro
 databases with `infrastructure/docker/postgres/init/01-roles.sh`, decrypts and `pg_restore`s
 the dump, prints exact row counts for every `public`/`audit` table, checks that
 `schema_migrations` is non-empty and that the audit head recorded in `backup.log` is present
-with at least the recorded row count, then runs `node dist/audit-verify.js` from the API image
+with at least the recorded row count. It then decrypts the matching
+`careview-files-YYYYmmdd-HHMM.tar.age`, checks that it lists exactly the `files_count` recorded
+in `backup.log`, and that it holds the blob of every restored `files` row except `INFECTED` ones
+(their blobs are deleted after the scan). A missing archive fails the test unless the
+`backup.log` line predates file archives. Last it runs `node dist/audit-verify.js` from the API image
 (`API_IMAGE`, default `careview-api:local`) as `careview_app`. Any failure exits non-zero.
 The scratch container and network are always removed.
 
@@ -56,7 +69,18 @@ The scratch container and network are always removed.
 
 1. Run the restore test on the chosen file first.
 2. Announce downtime. The app is unavailable while api/worker are stopped.
-3. Restore:
+3. Restore the file store from the archive with the same timestamp. Blob names are unique
+   storage keys, so extracting over the current volume only adds the backed-up blobs (blobs
+   written after the backup stay, unreferenced once the database is rolled back):
+
+   ```sh
+   age -d -i /secure/careview-backup.key        </srv/careview-backups/careview-files-YYYYmmdd-HHMM.tar.age |
+     docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps -T api        sh -c 'cd "$FILE_STORAGE_DIR" && tar -xf -'
+   ```
+
+   Without `age` on the host, decrypt with the image instead:
+   `docker run --rm -i --network none -v /secure:/keys:ro careview-age:alpine-3.22 -d -i /keys/careview-backup.key`.
+4. Restore the database:
 
    ```sh
    BACKUP_AGE_IDENTITY=/secure/careview-backup.key \
@@ -66,14 +90,14 @@ The scratch container and network are always removed.
    This stops `api` and `worker`, drops and recreates `careview` (owner `careview_migrator`,
    `CONNECT` for `careview_app`), restores the dump, then starts `api` and `worker` again
    (the one-shot `migrate` runs first and applies any newer migrations).
-4. Verify:
+5. Verify:
 
    ```sh
    docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps api node dist/audit-verify.js
    curl -sk https://localhost:8443/readyz   # {"status":"ok"} (-k only for a self-signed cert)
    ```
 
-5. Record the restore in the ops log (which file, why, who, verifier output).
+6. Record the restore in the ops log (which file, why, who, verifier output).
 
 Note: restoring rolls back everything after the backup, including audit entries. The
 `backup.log` line for the file tells you the audit head at that point.
@@ -173,6 +197,20 @@ dominated by container start-up, not data volume.
 | Restore test | `restore-test.sh` | 13 tables counted, head present, `audit chain OK (1 entries)`, exit 0 | 12 s (decrypt + restore 6 s) |
 | Restore test, wrong key | `restore-test.sh` with another identity | `age: no identity matched`, exit 1, scratch removed | - |
 | Real restore | `restore.sh <file> --yes` on the throwaway stack | api/worker back, verifier OK | 11 s |
+
+Phase 3 run on 2026-12-10 (same machine, Docker Desktop, Git Bash, `age` via the image): a
+throwaway `careview-prod` stack (`postgres`, `migrate`, `api` only; 16 migrations) holding
+four synthetic `files` rows (CLEAN, PENDING, NOT_REQUIRED, and an INFECTED one without a blob)
+and their three blobs.
+
+| Step | Command | Result | Time |
+| --- | --- | --- | --- |
+| Backup | `backup.sh` | 140,104-byte `.dump.age` + 4,296-byte `careview-files-….tar.age`, `files_count=3` logged | 5 s |
+| Restore test | `restore-test.sh` | files archive ok (3 files, every restored row has its blob), `audit chain OK`, exit 0 | 13 s |
+| Restore test, row without blob | one more CLEAN row whose blob does not exist, new backup, `restore-test.sh` | `files archive lacks 1 blob(s) of restored file rows`, exit 1 | - |
+
+The file store restore step (3 above) was not run end to end. The throwaway stack was removed
+with `docker compose -p careview-prod down -v`.
 
 The throwaway stack and its volumes were removed afterwards with
 `docker compose -p careview-prod down -v`.

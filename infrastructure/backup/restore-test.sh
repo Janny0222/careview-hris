@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Proves a backup restores: decrypts it (default: the latest in $BACKUP_DIR) into a throwaway
-# postgres:18 container, prints row counts, checks the audit head recorded in backup.log and
-# runs the audit chain verifier from the API image. Exits non-zero on any failure. The scratch
-# container and its network are always removed.
+# postgres:18 container, prints row counts, checks the audit head recorded in backup.log, checks
+# the matching careview-files-*.tar.age (file count as recorded, a blob for every restored file
+# row) and runs the audit chain verifier from the API image. Exits non-zero on any failure. The
+# scratch container and its network are always removed.
 #
 #   BACKUP_DIR=/srv/careview-backups BACKUP_AGE_IDENTITY=/secure/careview-backup.key \
 #     infrastructure/backup/restore-test.sh [path/to/careview-YYYYmmdd-HHMM.dump.age]
@@ -78,6 +79,33 @@ else
   log "warning: no backup.log entry for $name; skipping the audit head check"
 fi
 
+# The file store archive taken with this dump (same timestamp): it must decrypt, list exactly the
+# file count backup.sh recorded, and hold the blob of every restored file row that still has one
+# (an INFECTED file's blob is deleted after its scan).
+files_archive="$(dirname "$file")/${name/careview-/careview-files-}"
+files_archive="${files_archive%.dump.age}.tar.age"
+if [ -r "$files_archive" ]; then
+  log "listing $(basename "$files_archive")"
+  listing="$(age_decrypt "$BACKUP_AGE_IDENTITY" <"$files_archive" | tar -tf - | tr -d '\r' |
+    sed -e 's#^\./##' -e '/\/$/d')"
+  archived="$(printf '%s' "$listing" | awk 'NF' | wc -l | tr -d ' ')"
+  if [ -n "$entry" ]; then
+    want_files="$(sed -n 's/.* files_count=\([0-9]*\).*/\1/p' <<<"$entry")"
+    [ -n "$want_files" ] || die "backup.log entry for $name has no files_count"
+    [ "$archived" = "$want_files" ] ||
+      die "files archive lists $archived files, backup.log recorded $want_files"
+  fi
+  missing="$(comm -23 \
+    <(q "SELECT storage_key FROM files WHERE scan_status <> 'INFECTED' ORDER BY 1" | LC_ALL=C sort) \
+    <(printf '%s\n' "$listing" | awk 'NF' | LC_ALL=C sort))"
+  [ -z "$missing" ] || die "files archive lacks $(wc -l <<<"$missing" | tr -d ' ') blob(s) of restored file rows"
+  log "files archive ok ($archived files, every restored file row has its blob)"
+elif grep -q ' files_count=' <<<"$entry"; then
+  die "no files archive $(basename "$files_archive") next to $name"
+else
+  log "warning: $name predates file archives (no files_count in backup.log); skipping the files check"
+fi
+
 log "audit:verify (as careview_app, from $API_IMAGE)"
 docker run --rm --network "$scratch" \
   -e NODE_ENV=production \
@@ -85,6 +113,7 @@ docker run --rm --network "$scratch" \
   -e JWT_SECRET="$(random_hex 32)" \
   -e DATA_ENCRYPTION_KEY="$(head -c 32 /dev/urandom | base64)" \
   -e CORS_ORIGIN=http://restore-test.invalid \
+  -e PUBLIC_BASE_URL=http://restore-test.invalid \
   "$API_IMAGE" node dist/audit-verify.js
 
 log "restore test ok: $name (decrypt+restore ${restore_s}s, total $((SECONDS - start))s, $migrations migrations, $audit_count audit rows)"
