@@ -65,6 +65,12 @@ afterAll(async () => {
   await testSequelize.close();
 });
 
+describe('queues', () => {
+  it('the import queue outlives a 50k-row commit (expiry 2 h, not the 15 min default)', async () => {
+    expect((await boss.getQueue(QUEUES.employeeImport))?.expireInSeconds).toBe(7200);
+  });
+});
+
 describe('transactional enqueue', () => {
   it('a rolled back transaction leaves no job and no progress row', async () => {
     const before = (await pgbossJobs(QUEUES.systemPing)).length;

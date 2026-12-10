@@ -77,6 +77,11 @@ export const XLSX_MIME = MIME.xlsx;
 const DETECT_ROWS = 30;
 const SAMPLE_ROWS = 3;
 const ROW_CHUNK = 500;
+/**
+ * Rows per commit transaction. Small, because a chunk holds the global audit-chain lock from its
+ * first audited write until it commits, and every audited action in the system waits on it.
+ */
+const COMMIT_CHUNK = 50;
 const MAPPABLE: readonly ImportBatchStatus[] = ['PARSED', 'MAPPED', 'VALIDATED'];
 const CANCELLABLE: readonly ImportBatchStatus[] = [
   'UPLOADED',
@@ -309,7 +314,7 @@ export function createImportsService(deps: ImportsDeps = {}) {
   const today = deps.today ?? (() => todayInManila());
   const maxRows = deps.maxRows ?? env.IMPORT_MAX_ROWS;
   const employees = deps.employees ?? defaultEmployeesService;
-  const commitChunkSize = deps.commitChunkSize ?? ROW_CHUNK;
+  const commitChunkSize = deps.commitChunkSize ?? COMMIT_CHUNK;
 
   function record(
     action: AuditAction,
@@ -924,13 +929,40 @@ export function createImportsService(deps: ImportsDeps = {}) {
       return toBatchDto(after);
     },
 
-    async errorReport(id: string): Promise<ImportDownload> {
+    /**
+     * Opens the batch's error report (it holds the raw cells of the failed rows, gov IDs
+     * included) and audits the download, like a document download (doc 10 §5).
+     */
+    async errorReport(id: string, actorId: string, meta: RequestMeta): Promise<ImportDownload> {
       const batch = await getBatch(id);
-      if (!batch.errorReportFileId) {
+      const fileId = batch.errorReportFileId;
+      if (!fileId) {
         throw new AppError(404, 'NOT_FOUND', 'This batch has no error report');
       }
-      const { row, stream } = await files.openForDownload(batch.errorReportFileId);
-      return { stream, mime: row.mime, originalName: row.originalName };
+      let opened;
+      try {
+        opened = await files.openForDownload(fileId);
+      } catch (err) {
+        if ((err as { code?: string } | null)?.code === 'ENOENT') {
+          throw new AppError(409, 'FILE_NOT_AVAILABLE', 'This file is not available for download.');
+        }
+        throw err;
+      }
+      try {
+        await sequelize.transaction((t) =>
+          record('import.error_report_downloaded', 'employee_import_batch', id, actorId, meta, t, {
+            after: { fileId },
+          }),
+        );
+      } catch (err) {
+        opened.stream.destroy();
+        throw err;
+      }
+      return {
+        stream: opened.stream,
+        mime: opened.row.mime,
+        originalName: opened.row.originalName,
+      };
     },
 
     async listProfiles() {

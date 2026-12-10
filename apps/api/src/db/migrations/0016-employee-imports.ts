@@ -1,4 +1,3 @@
-import { IMPORT_BATCH_STATUSES, IMPORT_ROW_STATUSES } from '@careview/shared';
 import type { QueryInterface } from 'sequelize';
 
 const AUDIT_COLS = `
@@ -9,6 +8,21 @@ const AUDIT_COLS = `
   updated_by uuid NULL`;
 
 const inList = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
+
+/** Frozen on purpose (like 0011): a migration must not drift when the live constant does. */
+const IMPORT_BATCH_STATUSES = [
+  'UPLOADED',
+  'PARSED',
+  'MAPPED',
+  'VALIDATING',
+  'VALIDATED',
+  'CONFIRMED',
+  'PROCESSING',
+  'COMPLETED',
+  'FAILED',
+  'CANCELLED',
+] as const;
+const IMPORT_ROW_STATUSES = ['VALID', 'WARNING', 'INVALID', 'DUPLICATE', 'SKIPPED'] as const;
 const DATE_FORMATS = `'ISO', 'MDY', 'DMY'`;
 
 /**

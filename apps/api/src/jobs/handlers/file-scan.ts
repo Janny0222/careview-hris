@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import type { JobResult, JobWithMetadata } from 'pg-boss';
 import { sequelize } from '../../db/sequelize.ts';
 import { createDefaultScanner, type FileScanner } from '../../integrations/scanner/index.ts';
@@ -66,11 +67,16 @@ export function createFileScanHandler(deps?: Partial<FileScanDeps>) {
 
       scanner ??= createDefaultScanner();
       let verdict;
+      let stream: Readable | undefined;
       try {
-        verdict = await scanner.scan(await storage.getStream(file.storageKey));
+        stream = await storage.getStream(file.storageKey);
+        verdict = await scanner.scan(stream);
       } catch (err) {
         if (job.retryCount >= job.retryLimit) await settle(job, fileId, 'ERROR', null);
         throw err;
+      } finally {
+        // A scanner that fails before reading (unreachable, write error) leaves the fd open.
+        stream?.destroy();
       }
       if (verdict.status === 'INFECTED') {
         await settle(job, fileId, 'INFECTED', verdict.signature);

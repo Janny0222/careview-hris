@@ -279,6 +279,16 @@ describe('employee import commit', () => {
     const tally = (action: string) => ofBatch.filter((a) => a.action === action).length;
     expect(tally('import.confirmed')).toBe(1);
     expect(tally('import.completed')).toBe(1);
+    // The report download is audited (doc 10 §5, under its request's correlation id): ids
+    // only, never the cells.
+    const downloads = await q<{ actor_user_id: string; after: string }>(
+      `SELECT actor_user_id, after::text FROM audit.audit_logs
+       WHERE action = 'import.error_report_downloaded' AND resource_id = :id`,
+      { id: batchId },
+    );
+    expect(downloads).toHaveLength(1);
+    expect(downloads[0]!.actor_user_id).toBe(hr.id);
+    expect(Object.keys(JSON.parse(downloads[0]!.after))).toEqual(['fileId']);
     expect(tally('employee.created')).toBe(38);
     expect(tally('salary.created')).toBe(2);
     expect(tally('employment.changed')).toBe(1);
@@ -552,6 +562,146 @@ describe('employee import commit: dated groups and sensitive groups', () => {
     );
     expect(gov!.sss_last4).toBe('3334');
   });
+
+  it('a new hire salary starts at Date Hired when blank; before the hire is INVALID', async () => {
+    const header =
+      'Employee Number,Last Name,First Name,Branch,Department,Position,Employment Type,' +
+      'Employment Status,Date Hired,Salary Type,Salary Rate,Salary Effective Date\n';
+    const row = (no: string, sed: string) =>
+      `${no},Sample,Hire${no},BR-A,DEP-ADM,SUP,REG,ACTIVE,2026-03-01,MONTHLY,20000,${sed}\n`;
+    const { before, totals } = await commitCsv(
+      header + row('0981', '') + row('0982', '2026-02-28') + row('0983', '2026-06-01'),
+      { mode: 'CREATE_ONLY' },
+    );
+    expect(before.get(1)).toMatchObject({ status: 'VALID', issues: [] });
+    expect(before.get(2)).toMatchObject({
+      status: 'INVALID',
+      issues: [
+        {
+          code: 'SALARY_BEFORE_HIRE',
+          field: 'salaryEffectiveDate',
+          message: 'Salary Effective Date is earlier than Date Hired',
+        },
+      ],
+    });
+    expect(before.get(3)).toMatchObject({ status: 'VALID', issues: [] });
+    expect(totals).toMatchObject({ created: 2, failed: 0 });
+    expect((await salaryRows('0981')).map((r) => r.valid_from)).toEqual(['2026-03-01']);
+    // Later than the hire is allowed (only current pay is known); no history before it.
+    expect((await salaryRows('0983')).map((r) => r.valid_from)).toEqual(['2026-06-01']);
+    expect(await salaryRows('0982')).toEqual([]);
+  });
+
+  it('an org record archived between validation and commit fails only the rows that use it', async () => {
+    const batch = await validated(
+      Buffer.from(
+        'Employee Number,Last Name,First Name,Branch,Department,Position,Employment Type,' +
+          'Employment Status,Date Hired,Effective Date,Salary Type,Salary Rate,Mobile\n' +
+          '0971,Sample,Archived,BR-B,DEP-ADM,SUP,REG,ACTIVE,2026-02-01,,MONTHLY,20000,\n' +
+          '0902,,,BR-B,,,,,,2027-01-01,,,\n' +
+          '0903,,,,,,,,,,,,09181112244\n',
+        'utf8',
+      ),
+      'archived.csv',
+      'ISO',
+    );
+    const res = await confirm(batch, { mode: 'UPSERT' });
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    await testSequelize.query("UPDATE branches SET archived_at = now() WHERE code = 'BR-B'");
+    try {
+      await createImportsService({ storage: env.storage }).commitBatch(batch.id);
+    } finally {
+      await testSequelize.query("UPDATE branches SET archived_at = NULL WHERE code = 'BR-B'");
+    }
+    const done = (await call(app, hr, 'GET', `${BASE}/${batch.id}`)).body.batch;
+    expect(done.stats.committed).toMatchObject({ created: 0, updated: 1, failed: 2 });
+    const rows = await allRows(batch.id);
+    for (const r of [1, 2]) {
+      expect(rows.get(r)).toMatchObject({ status: 'INVALID' });
+      expect(rows.get(r)!.issues.at(-1)).toEqual({
+        code: 'UNKNOWN_REFERENCE',
+        field: 'branch',
+        message: 'Branch was archived after validation; choose a live record and re-import',
+      });
+    }
+    expect(rows.get(3)).toMatchObject({ status: 'VALID', action: 'UPDATE' });
+    const [n] = await q<{ n: number }>(
+      "SELECT count(*)::int AS n FROM employees WHERE employee_no = '0971'",
+    );
+    expect(n!.n).toBe(0);
+  });
+
+  it('a manual edit concurrent with a commit chunk on the same employee does not deadlock', async () => {
+    // Row 1 creates (its audit takes the audit-chain lock), row 2 updates 0901.
+    const batch = await validated(
+      Buffer.from(
+        'Employee Number,Last Name,First Name,Branch,Department,Position,Employment Type,' +
+          'Employment Status,Date Hired,Salary Type,Salary Rate,Mobile\n' +
+          '0970,Sample,Concurrent,BR-A,DEP-ADM,SUP,REG,ACTIVE,2026-02-01,MONTHLY,20000,\n' +
+          '0901,,,,,,,,,,,09181112233\n',
+        'utf8',
+      ),
+      'race.csv',
+      'ISO',
+    );
+    const res = await confirm(batch, { mode: 'UPSERT' });
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    const id0901 = baseline.employees['0901']!;
+    const [mark] = await q<{ id: string }>(
+      'SELECT coalesce(max(id), 0)::text AS id FROM audit.audit_logs',
+    );
+
+    /** Waits until `n` backends are blocked on a lock (pg_locks: visible without superuser). */
+    async function lockWaiters(n: number) {
+      for (let i = 0; i < 200; i += 1) {
+        const [row] = await q<{ n: number }>(
+          'SELECT count(DISTINCT pid)::int AS n FROM pg_locks WHERE NOT granted',
+        );
+        if (row!.n >= n) return;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      throw new Error(`expected ${n} lock waiters`);
+    }
+
+    // Hold 0901 so both sides queue on it: the manual edit first, then the commit chunk. When
+    // the hold ends, the manual edit gets 0901 and then wants the audit lock. Before the fix the
+    // chunk already held the audit lock (row 1) while waiting for 0901: a deadlock (40P01).
+    const hold = await testSequelize.transaction();
+    try {
+      await testSequelize.query('SELECT id FROM employees WHERE id = :id FOR UPDATE', {
+        replacements: { id: id0901 },
+        transaction: hold,
+      });
+      const manual = call(app, hr, 'POST', `/api/v1/employees/${id0901}/salary`, {
+        salaryType: 'MONTHLY',
+        baseRate: '26500.00',
+        validFrom: '2027-05-01',
+        reason: 'Manual raise during import',
+      }).then((r) => r);
+      await lockWaiters(1);
+      const commit = createImportsService({ storage: env.storage }).commitBatch(batch.id);
+      await lockWaiters(2);
+      await hold.rollback();
+
+      const [manualRes, committed] = await Promise.all([manual, commit]);
+      expect(manualRes.status, JSON.stringify(manualRes.body)).toBe(200);
+      expect(committed).toMatchObject({ created: 1, updated: 1, failed: 0 });
+    } catch (err) {
+      if (!(hold as unknown as { finished?: string }).finished) await hold.rollback();
+      throw err;
+    }
+
+    const audits = await q<{ action: string; correlation_id: string }>(
+      `SELECT action, correlation_id FROM audit.audit_logs
+       WHERE id > :mark AND action NOT LIKE 'import.%' ORDER BY id`,
+      { mark: mark!.id },
+    );
+    const ofBatch = audits.filter((a) => a.correlation_id === batch.id).map((a) => a.action);
+    expect(ofBatch.sort()).toEqual(['employee.created', 'employee.updated']);
+    const manualAudits = audits.filter((a) => a.correlation_id !== batch.id).map((a) => a.action);
+    expect(manualAudits).toEqual(['salary.created']);
+    expect((await salaryRows('0901')).map((r) => r.base_rate)).toEqual(['25000.00', '26500.00']);
+  }, 30_000);
 
   it('a change dated before a newer history row fails that row only (EFFECTIVE_DATE_CONFLICT)', async () => {
     const batch = await validated(

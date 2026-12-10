@@ -1,4 +1,5 @@
 import express from 'express';
+import { DatabaseError } from 'sequelize';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { AppError } from '../src/utils/app-error.ts';
@@ -39,6 +40,26 @@ describe('api skeleton', () => {
     expect(res.body.error).toMatchObject({ code: 'CONFLICT', message: 'x' });
   });
 
+  it.each([
+    ['40P01', 'deadlock detected'],
+    ['40001', 'could not serialize access due to concurrent update'],
+  ])('a Postgres %s concurrency error returns 409 CONCURRENT_UPDATE', async (code, message) => {
+    const app = createApp({
+      extraRoutes: (r: express.Router) =>
+        r.get('/boom', () => {
+          const pgError = Object.assign(new Error(message), { code, sql: 'UPDATE x' });
+          throw new DatabaseError(pgError as ConstructorParameters<typeof DatabaseError>[0]);
+        }),
+    });
+    const res = await request(app).get('/boom');
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject({
+      code: 'CONCURRENT_UPDATE',
+      message: 'Another change was saved at the same time. Please retry.',
+    });
+    expect(JSON.stringify(res.body)).not.toContain(message);
+  });
+
   it('unknown errors return 500 INTERNAL without a stack', async () => {
     const app = createApp({
       extraRoutes: (r: express.Router) =>
@@ -75,5 +96,19 @@ describe('body parser errors', () => {
     expect(res.status).toBe(413);
     expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
     expect(res.body.error.correlationId).toMatch(uuid);
+  });
+});
+
+describe('Cache-Control on the API', () => {
+  it('every /api/v1 response is no-store (PII), including errors; /healthz is not', async () => {
+    const app = createApp({});
+    for (const res of [
+      await request(app).get('/api/v1/auth/me'),
+      await request(app).get('/api/v1/no-such-route'),
+      await request(app).post('/api/v1/x').set('Content-Type', 'application/json').send('{'),
+    ]) {
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
+    expect((await request(app).get('/healthz')).headers['cache-control']).toBeUndefined();
   });
 });

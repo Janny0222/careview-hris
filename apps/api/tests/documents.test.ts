@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.ts';
 import { auditService } from '../src/modules/audit/index.ts';
+import { documentsRepository as repo } from '../src/modules/documents/documents.repository.ts';
 import { createDocumentsService } from '../src/modules/documents/index.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
 import { actorWith, call, type Actor } from './setup/actors.ts';
@@ -212,6 +213,33 @@ describe('upload and download', () => {
     expect(files).toHaveLength(0);
     const [docs] = await testSequelize.query('SELECT 1 FROM employee_documents');
     expect(docs).toHaveLength(0);
+  });
+
+  it('a failure after the commit (the re-read) never deletes the committed blob', async () => {
+    const failing = createDocumentsService({
+      storage: env.storage,
+      // Reads inside the transaction work; the post-commit re-read (no transaction) fails.
+      repo: {
+        ...repo,
+        find: (id, t, lock) =>
+          t ? repo.find(id, t, lock) : Promise.reject(new Error('pool timeout')),
+      },
+    });
+    await expect(
+      failing.upload(
+        hr.id,
+        employeeId,
+        { title: 'x', category: 'OTHER', employeeVisible: false },
+        { buffer: PDF, originalName: 'a.pdf' },
+        { correlationId: 'test' },
+      ),
+    ).rejects.toThrow('pool timeout');
+    // The document committed, so its blob stays and it downloads once scanned.
+    const [docs] = await testSequelize.query('SELECT file_id FROM employee_documents');
+    expect(docs).toHaveLength(1);
+    const [key] = await env.blobs();
+    expect(key).toBeDefined();
+    expect((await readFile(`${env.dir}/${key}`)).equals(PDF)).toBe(true);
   });
 
   it('the stored blob is the uploaded bytes', async () => {

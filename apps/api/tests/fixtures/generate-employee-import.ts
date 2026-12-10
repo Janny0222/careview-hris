@@ -141,6 +141,9 @@ function buildMasterlistRows(): RowData[] {
   for (let i = 1; i <= 36; i++) rows.push(newEmployee(i));
   rows[3]!.dateHired = new Date(Date.UTC(2022, 5, 15)); // row 4: an Excel date cell
   rows[4]!.dateHired = '2022-07-01'; // row 5: ISO text
+  // Salary starts on the hire date (an earlier Salary Effective Date is SALARY_BEFORE_HIRE).
+  rows[3]!.salaryEffectiveDate = '2022-06-15';
+  rows[4]!.salaryEffectiveDate = '2022-07-01';
   rows[5]!.lastName = '  Peña  '; // row 6: padded name
   rows.push({ ...newEmployee(37), employeeNo: 37 }); // rows 37-38: numeric, General format
   rows.push({ ...newEmployee(38), employeeNo: 38 });

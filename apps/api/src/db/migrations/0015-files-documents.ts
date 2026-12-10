@@ -1,4 +1,3 @@
-import { DOCUMENT_CATEGORIES } from '@careview/shared';
 import type { QueryInterface } from 'sequelize';
 
 const AUDIT_COLS = `
@@ -10,6 +9,16 @@ const AUDIT_COLS = `
   updated_by uuid NULL`;
 
 const inList = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
+
+/** Frozen on purpose (like 0011): a migration must not drift when the live constant does. */
+const DOCUMENT_CATEGORIES = [
+  'CONTRACT',
+  'GOVERNMENT_FORM',
+  'IDENTIFICATION',
+  'CERTIFICATE',
+  'PERFORMANCE',
+  'OTHER',
+] as const;
 
 /**
  * `files` holds one row per stored blob; `retention_until` lives here only (a document's

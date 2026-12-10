@@ -1,4 +1,3 @@
-import { EMPLOYEE_STATUSES, SALARY_TYPES } from '@careview/shared';
 import type { QueryInterface } from 'sequelize';
 
 const AUDIT_COLS = `
@@ -12,6 +11,18 @@ const AUDIT_COLS = `
 const GOV_ID_TYPES = ['sss', 'philhealth', 'pagibig', 'tin'] as const;
 
 const inList = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
+
+/** Frozen on purpose (like 0011): a migration must not drift when the live constant does. */
+const EMPLOYEE_STATUSES = [
+  'ACTIVE',
+  'ON_LEAVE',
+  'SUSPENDED',
+  'RESIGNED',
+  'TERMINATED',
+  'RETIRED',
+  'INACTIVE',
+] as const;
+const SALARY_TYPES = ['MONTHLY', 'DAILY', 'HOURLY'] as const;
 
 const HISTORY_TABLES = [
   'salary_history',

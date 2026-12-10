@@ -282,7 +282,7 @@ export function createEmployeesService(
   }
 
   /** Every referenced organization record must exist and be live. */
-  async function assertAssignment(a: AssignmentInput, prefix: string, t: Transaction) {
+  async function assertAssignment(a: Partial<AssignmentInput>, prefix: string, t: Transaction) {
     for (const [field, table] of ASSIGNMENT_REFS) {
       const id = a[field];
       if (id == null) continue;
@@ -338,6 +338,8 @@ export function createEmployeesService(
     t: Transaction,
   ): Promise<string> {
     const meta: RequestMeta = { correlationId: ctx.batchId };
+    // Validation resolved the codes; a record archived since then must not be assigned.
+    await assertAssignment(input.employment, '', t);
     const columns: Record<string, unknown> = {
       employee_no: input.employeeNo,
       date_hired: input.dateHired,
@@ -455,6 +457,8 @@ export function createEmployeesService(
 
     if (changes.employment) {
       const v = changes.employment.values;
+      // Validation resolved the codes to live records; one archived since then fails the row.
+      await assertAssignment(v, '', t);
       await dated(
         'employment_history',
         changes.employment.validFrom,

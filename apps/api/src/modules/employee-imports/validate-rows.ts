@@ -140,6 +140,7 @@ const MESSAGES: Partial<Record<ImportIssueCode, (label: string) => string>> = {
   DUPLICATE_GOV_ID: (l) => `${l} already belongs to another employee`,
   DUPLICATE_EMAIL: (l) => `${l} already belongs to another employee`,
   SALARY_EFFECTIVE_DATE_REQUIRED: () => 'A salary change needs a Salary Effective Date',
+  SALARY_BEFORE_HIRE: () => 'Salary Effective Date is earlier than Date Hired',
   EFFECTIVE_DATE_CONFLICT: (l) => `${l} is earlier than the latest recorded change`,
   PADDED: (l) => `${l} was a number; leading zeros were added`,
   NUMERIC_EMPLOYEE_NO: (l) => `${l} was a number and may have lost its leading zeros`,
@@ -481,6 +482,14 @@ export async function validateRows(
       for (const f of EMPLOYEE_IMPORT_FIELDS) {
         if (f.requiredOnCreate && !n.present.has(f.key))
           n.issues.push(fieldIssue('REQUIRED', f.key));
+      }
+      // A new hire's salary starts at the Salary Effective Date, or Date Hired when it is blank
+      // (as the commit does). A later date is allowed (only current pay is known for legacy
+      // staff); an earlier one would give pay before the hire.
+      const hired = str(n.values.dateHired);
+      const salaryFrom = str(n.values.salaryEffectiveDate);
+      if (hired !== undefined && salaryFrom !== undefined && salaryFrom < hired) {
+        n.issues.push(fieldIssue('SALARY_BEFORE_HIRE', 'salaryEffectiveDate'));
       }
     } else if (found.archived) {
       n.issues.push(

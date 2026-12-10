@@ -37,6 +37,7 @@ export const AUDIT_ACTIONS = [
   'import.completed',
   'import.failed',
   'import.cancelled',
+  'import.error_report_downloaded',
   'mapping_profile.created',
   'mapping_profile.updated',
   'mapping_profile.deleted',

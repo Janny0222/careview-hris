@@ -641,7 +641,8 @@ export const routeRegistry: readonly RouteSpec[] = [
     permission: 'employee:import',
     docs: {
       summary: 'Download the error report (.xlsx of the INVALID and DUPLICATE rows)',
-      description: '404 until validation has produced one.',
+      description:
+        '404 until validation has produced one; 409 FILE_NOT_AVAILABLE if the file is gone. Audited as import.error_report_downloaded.',
       params: idParam,
     },
   },

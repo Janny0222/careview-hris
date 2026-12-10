@@ -9,6 +9,7 @@ import { env as defaultEnv, type Env } from './config/env.ts';
 import { sequelize as defaultSequelize } from './db/sequelize.ts';
 import { csrf } from './middleware/csrf.ts';
 import { errorHandler } from './middleware/error-handler.ts';
+import { noStore } from './middleware/no-store.ts';
 import { notFound } from './middleware/not-found.ts';
 import { auditContext } from './middleware/audit-context.ts';
 import { createLoginRateLimiter } from './middleware/rate-limit.ts';
@@ -79,6 +80,8 @@ export function createApp(deps: AppDeps = {}): express.Express {
   if (env.TRUST_PROXY !== false) app.set('trust proxy', env.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+  // Before the body parser, so its error responses are covered too.
+  app.use('/api/v1', noStore);
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   app.use(requestId);

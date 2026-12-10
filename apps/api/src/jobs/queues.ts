@@ -19,12 +19,22 @@ export interface QueueOptions {
   /** Seconds between attempts. */
   retryDelay: number;
   retryBackoff?: boolean;
+  /** Seconds a job may run before pg-boss fails it (and retries); pg-boss default 900. */
+  expireInSeconds?: number;
 }
 
 export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
   [QUEUES.systemPing]: { policy: 'exclusive', retryLimit: 2, retryDelay: 1 },
   [QUEUES.fileScan]: { policy: 'exclusive', retryLimit: 5, retryDelay: 60, retryBackoff: true },
-  [QUEUES.employeeImport]: { policy: 'exclusive', retryLimit: 2, retryDelay: 30 },
+  // A commit of IMPORT_MAX_ROWS (50,000) rows: measured 25 ms/row for creates and 21 ms/row for
+  // updates on 5,000 rows (dev machine), so ~21 min, past the 15 min default. 2 h leaves room for
+  // a slower server; a validate step of 50k update rows extrapolates to ~8 min.
+  [QUEUES.employeeImport]: {
+    policy: 'exclusive',
+    retryLimit: 2,
+    retryDelay: 30,
+    expireInSeconds: 2 * 60 * 60,
+  },
 };
 
 /**

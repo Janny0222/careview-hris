@@ -431,6 +431,19 @@ export const importsRepository = {
   },
 
   /** A live employee's id by number, or null. */
+  /**
+   * Locks the employees with these numbers, in id order. A commit chunk takes these locks before
+   * its first audited write, so it never waits on an employee while it holds the audit-chain lock
+   * (a manual edit locks its employee first and then the audit lock).
+   */
+  async lockEmployees(employeeNos: string[], transaction: Transaction): Promise<void> {
+    if (employeeNos.length === 0) return;
+    await sequelize.query(
+      'SELECT id FROM employees WHERE employee_no IN (:employeeNos) ORDER BY id FOR UPDATE',
+      { replacements: { employeeNos }, type: QueryTypes.SELECT, transaction },
+    );
+  },
+
   async liveEmployeeId(employeeNo: string, transaction: Transaction): Promise<string | null> {
     const rows = await sequelize.query<{ id: string }>(
       'SELECT id FROM employees WHERE employee_no = :employeeNo AND archived_at IS NULL',

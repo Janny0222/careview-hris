@@ -103,7 +103,7 @@ export function importsController(service: ImportsService) {
   };
 
   const errorReport: RequestHandler = async (req, res) => {
-    const file = await service.errorReport(idOf(req));
+    const file = await service.errorReport(idOf(req), actorId(req), meta(req));
     await sendXlsx(res, file.stream, 'careview-import-errors.xlsx');
   };
 

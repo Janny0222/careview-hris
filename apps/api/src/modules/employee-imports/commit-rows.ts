@@ -54,6 +54,19 @@ const ASSIGNMENT = {
   employmentType: 'employmentTypeId',
 } as const;
 
+/** Assignment input key -> import reference field, for row failures. */
+const REF_FIELD_OF: Record<string, keyof typeof ASSIGNMENT> = Object.fromEntries(
+  Object.entries(ASSIGNMENT).map(([field, key]) => [key, field as keyof typeof ASSIGNMENT]),
+);
+
+const REF_LABELS: Record<keyof typeof ASSIGNMENT, string> = {
+  branch: 'Branch',
+  department: 'Department',
+  position: 'Position',
+  costCenter: 'Cost Center',
+  employmentType: 'Employment Type',
+};
+
 const SENSITIVE_MESSAGES: Record<ImportSensitiveGroup, string> = {
   salary: 'Salary changes were not applied: the salary group was not selected',
   govIds: 'Government ID changes were not applied: the gov ID group was not selected',
@@ -156,10 +169,20 @@ function rowFailure(err: unknown): ImportIssue | null {
       return failure('EXISTS', 'employeeNo', 'Employee Number belongs to an archived employee');
     case 'NOT_FOUND':
       return failure('NOT_FOUND', 'employeeNo', 'Employee Number no longer exists');
-    case 'VALIDATION_FAILED':
-      return field === 'salaryEffectiveDate'
-        ? failure('SALARY_EFFECTIVE_DATE_REQUIRED', field, e.message)
+    case 'VALIDATION_FAILED': {
+      if (field === 'salaryEffectiveDate') {
+        return failure('SALARY_EFFECTIVE_DATE_REQUIRED', field, e.message);
+      }
+      // An organization record archived (or deleted) between validation and commit.
+      const refField = REF_FIELD_OF[field ?? ''];
+      return refField
+        ? failure(
+            'UNKNOWN_REFERENCE',
+            refField,
+            `${REF_LABELS[refField]} was archived after validation; choose a live record and re-import`,
+          )
         : failure('UNKNOWN_REFERENCE', field ?? 'employeeNo', e.message);
+    }
     default:
       return null;
   }
@@ -313,6 +336,12 @@ export async function commitRows(opts: CommitRowsOptions): Promise<ImportCommitR
       const locked = await repo.findBatch(batch.id, t, true);
       if (locked?.status !== 'PROCESSING') return 0;
       const rows = await repo.pendingRows(batch.id, opts.chunkSize, t);
+      // Lock order: the chunk's existing employees (id order) before the audit-chain lock that
+      // the first audited write takes. See ImportsRepository.lockEmployees.
+      await repo.lockEmployees(
+        rows.flatMap((r) => (r.action !== 'CREATE' && r.employeeNo ? [r.employeeNo] : [])),
+        t,
+      );
       for (const row of rows) {
         const outcome = await commitRow(row, t);
         chunk[outcome.kind] += 1;

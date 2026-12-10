@@ -141,6 +141,20 @@ describe('file-scan job', () => {
     await boss.deleteAllJobs(QUEUES.fileScan);
   });
 
+  it('a scanner that fails without reading still closes the blob stream', async () => {
+    let seen: { destroyed: boolean } | undefined;
+    const rejecting: FileScanner = {
+      scan: (stream) => {
+        seen = stream;
+        return Promise.reject(new Error('clamd unreachable'));
+      },
+    };
+    const row = await upload('d');
+    await runOnce(row.id, rejecting, { retryCount: 0, retryLimit: 5 });
+    expect(seen?.destroyed).toBe(true);
+    await boss.deleteAllJobs(QUEUES.fileScan);
+  });
+
   it('a retry after an infected verdict only finishes deleting the blob', async () => {
     const row = await upload('c');
     await File.update({ scanStatus: 'INFECTED' }, { where: { id: row.id } });

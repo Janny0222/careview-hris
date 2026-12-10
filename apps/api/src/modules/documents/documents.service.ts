@@ -180,7 +180,8 @@ export function createDocumentsService(deps: DocumentsDeps = {}) {
 
     /**
      * Stores the blob, the file row, the scan job, the document row and the audit row. The blob is
-     * written before the transaction can fail, so any failure (including the commit) removes it.
+     * written before the transaction can fail, so any failure up to the commit removes it; after
+     * the commit the blob belongs to a live document and is never removed.
      */
     async upload(
       actorId: string,
@@ -200,8 +201,9 @@ export function createDocumentsService(deps: DocumentsDeps = {}) {
       }
       await requireEmployee(employeeId);
       let storageKey: string | undefined;
+      let id: string;
       try {
-        const id = await sequelize.transaction(async (t) => {
+        id = await sequelize.transaction(async (t) => {
           const stored = await files.store(
             {
               buffer: file.buffer,
@@ -229,11 +231,12 @@ export function createDocumentsService(deps: DocumentsDeps = {}) {
           await record('document.uploaded', docId, actorId, meta, t, { after: snapshot(doc) });
           return docId;
         });
-        return (await repo.find(id))!;
       } catch (err) {
         if (storageKey) await storage.delete(storageKey).catch(() => undefined);
         throw err;
       }
+      // Outside the try: the document is committed, so a failed re-read must not delete its blob.
+      return (await repo.find(id))!;
     },
 
     async update(
