@@ -1,6 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react';
 import { useState, type ReactNode } from 'react';
-import { Outlet, useLocation } from 'react-router';
+import { Outlet, useMatches } from 'react-router';
 import { NoAccess } from '@/components/app/common';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import { useMe } from '@/features/auth/api';
@@ -20,13 +20,18 @@ export function SkipLink() {
   );
 }
 
-/** Fades the page in on every route change (150ms), or not at all under reduced motion. */
+/**
+ * Fades the page in when the page changes (150ms), or not at all under reduced motion. Keyed by
+ * the matched route, not the path, so a route that only changes a param (an open employee record)
+ * keeps its page, and the page keeps its state.
+ */
 export function RouteFade({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const matches = useMatches();
+  const routeKey = matches[matches.length - 1]?.id;
   const reduceMotion = useReducedMotion();
   return (
     <motion.div
-      key={pathname}
+      key={routeKey}
       initial={reduceMotion ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: reduceMotion ? 0 : 0.15, ease: 'easeOut' }}

@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
+import { beforeAll } from 'vitest';
 import { Providers } from '@/app/providers';
 import { meQueryKey } from '@/features/auth/api';
 
@@ -34,4 +35,16 @@ export function renderRoutes(routes: RouteObject[], options: RenderOptions = {})
 /** Renders a single element (inside a router, so links work). */
 export function renderWithProviders(ui: ReactElement, options: RenderOptions = {}) {
   return renderRoutes([{ path: '*', element: ui }], options);
+}
+
+/**
+ * Imports lazy page modules once before a file's tests. The first import of a page makes Vite
+ * transform its whole graph; paid inside a test, under the root parallel run, that can exceed the
+ * 5 s budget of findBy and waitFor (the OrgPage/EmployeesPage cold-start flake). Pass the same
+ * `import()` the router's `lazyPage` uses so the lazy route resolves from the module cache.
+ */
+export function preloadPages(...loaders: (() => Promise<unknown>)[]): void {
+  beforeAll(async () => {
+    await Promise.all(loaders.map((load) => load()));
+  }, 120_000);
 }

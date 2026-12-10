@@ -40,7 +40,34 @@ const timezoneSchema = z.string().transform((tz, ctx) => {
   }
 });
 
-/** The settings Phase 2 allows, each with its own value schema. Unknown keys are rejected. */
+/**
+ * Compiles the `employee.numberPattern` setting into an anchored regex, or null when it is empty
+ * (no check). Throws when the pattern does not compile on its own: wrapping alone is not enough,
+ * because `a)|(b` compiles inside `^(?:...)$` and would escape the anchors.
+ */
+export function compileEmployeeNumberPattern(pattern: string): RegExp | null {
+  if (pattern === '') return null;
+  new RegExp(pattern, 'u');
+  return new RegExp(`^(?:${pattern})$`, 'u');
+}
+
+/** An employee-number pattern: empty turns the check off; otherwise it must compile on its own. */
+const employeeNumberPatternSchema = z
+  .string()
+  .max(200)
+  .refine(
+    (p) => {
+      try {
+        compileEmployeeNumberPattern(p);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Not a valid regular expression' },
+  );
+
+/** The settings the API allows, each with its own value schema. Unknown keys are rejected. */
 export const SETTING_VALUE_SCHEMAS = {
   'app.timezone': timezoneSchema,
   'app.currency': z.literal('PHP'),
@@ -48,6 +75,8 @@ export const SETTING_VALUE_SCHEMAS = {
   'payslip.certifierTitle': z.string().max(120),
   'payslip.acknowledgementText': z.string().max(1000),
   'payslip.formCode': z.string().max(40),
+  'employee.numberPattern': employeeNumberPatternSchema,
+  'import.employeeNoPadLength': z.number().int().min(0).max(20),
 } as const;
 export type SettingKey = keyof typeof SETTING_VALUE_SCHEMAS;
 export const SETTING_KEYS = Object.keys(SETTING_VALUE_SCHEMAS) as SettingKey[];

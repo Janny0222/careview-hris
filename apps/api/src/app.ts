@@ -9,6 +9,7 @@ import { env as defaultEnv, type Env } from './config/env.ts';
 import { sequelize as defaultSequelize } from './db/sequelize.ts';
 import { csrf } from './middleware/csrf.ts';
 import { errorHandler } from './middleware/error-handler.ts';
+import { noStore } from './middleware/no-store.ts';
 import { notFound } from './middleware/not-found.ts';
 import { auditContext } from './middleware/audit-context.ts';
 import { createLoginRateLimiter } from './middleware/rate-limit.ts';
@@ -22,6 +23,15 @@ import { createMfaService, mfaRoutes, type MfaService } from './modules/auth/ind
 import { createAuthenticate } from './middleware/authenticate.ts';
 import { auditRoutes } from './modules/audit/index.ts';
 import { companyRoutes, settingsRoutes, settingsService } from './modules/settings/index.ts';
+import { organizationRoutes, organizationService } from './modules/organization/index.ts';
+import { employeesRoutes, employeesService, selfRoutes } from './modules/employees/index.ts';
+import { createDocumentsService, documentsRoutes } from './modules/documents/index.ts';
+import {
+  createImportsService,
+  importsRoutes,
+  mappingProfilesRoutes,
+} from './modules/employee-imports/index.ts';
+import { storage as defaultStorage, type StorageDriver } from './integrations/storage/index.ts';
 import { jobsRoutes } from './modules/jobs/jobs.routes.ts';
 import { rbacService } from './modules/rbac/index.ts';
 import {
@@ -55,6 +65,8 @@ export interface AppDeps {
    * each createApp() call (and each test) has its own counters.
    */
   loginRateLimiter?: RequestHandler;
+  /** File store for employee documents; tests inject a temp-dir driver. */
+  storage?: StorageDriver;
   /** Mounts extra routes before 404 handling (used by tests). */
   extraRoutes?: (router: express.Router) => void;
 }
@@ -68,6 +80,8 @@ export function createApp(deps: AppDeps = {}): express.Express {
   if (env.TRUST_PROXY !== false) app.set('trust proxy', env.TRUST_PROXY);
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }));
+  // Before the body parser, so its error responses are covered too.
+  app.use('/api/v1', noStore);
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   app.use(requestId);
@@ -90,6 +104,15 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/roles', (r) => rolesRoutes(r, usersService, rbacService));
   routes.mount('/api/v1/company', (r) => companyRoutes(r, settingsService));
   routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
+  routes.mount('/api/v1/org', (r) => organizationRoutes(r, organizationService));
+  routes.mount('/api/v1/employees', (r) => employeesRoutes(r, employeesService, rbacService));
+  const storage = deps.storage ?? defaultStorage;
+  const documentsService = createDocumentsService({ storage });
+  routes.mount('/api/v1/employees', (r) => documentsRoutes(r, documentsService));
+  routes.mount('/api/v1/me', (r) => selfRoutes(r, employeesService, rbacService, documentsService));
+  const importsService = createImportsService({ storage });
+  routes.mount('/api/v1/employee-imports', (r) => importsRoutes(r, importsService));
+  routes.mount('/api/v1/import-mapping-profiles', (r) => mappingProfilesRoutes(r, importsService));
   routes.mount('/api/v1/jobs', (r) => jobsRoutes(r));
   routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
   routes.assertComplete();

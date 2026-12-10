@@ -23,11 +23,15 @@ RUN pnpm --filter @careview/api build \
 
 FROM node:24-alpine AS runtime
 ENV NODE_ENV=production
+# Every entrypoint (migrate, api, worker, CLIs) validates env on load; production requires this.
+ENV FILE_STORAGE_DIR=/var/lib/careview/files
 WORKDIR /app
 # Root-owned and read-only to the runtime user.
 COPY --from=build /out/package.json ./package.json
 COPY --from=build /out/node_modules ./node_modules
 COPY --from=build /repo/apps/api/dist ./dist
+# Private file storage (a volume in compose); the runtime user must be able to write to it.
+RUN mkdir -p /var/lib/careview/files && chown node:node /var/lib/careview/files
 USER node
 EXPOSE 4000
 CMD ["node", "--enable-source-maps", "dist/server.js"]

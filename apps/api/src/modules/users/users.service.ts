@@ -5,7 +5,7 @@ import type {
   ListUsersQuery,
   UpdateUserInput,
 } from '@careview/validation';
-import { UniqueConstraintError } from 'sequelize';
+import { ForeignKeyConstraintError, UniqueConstraintError } from 'sequelize';
 import { env } from '../../config/env.ts';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
@@ -65,8 +65,20 @@ const notFound = () => new AppError(404, 'NOT_FOUND', 'User not found');
 const invalidToken = () =>
   new AppError(400, 'INVALID_TOKEN', 'This activation link is invalid or has expired');
 
-/** Maps unique violations (email, employee_id) to 409 CONFLICT. */
-function conflictOnUnique(err: unknown): never {
+/** The foreign key from `users.employee_id` to `employees` (migration 0013). */
+const USERS_EMPLOYEE_FK = 'users_employee_id_fk';
+
+/**
+ * Maps unique violations (email, employee_id) to 409 CONFLICT, and a violation of the
+ * `users.employee_id` foreign key (an unknown employee) to 400. Any other error is rethrown.
+ */
+export function conflictOnUnique(err: unknown): never {
+  if (err instanceof ForeignKeyConstraintError) {
+    const constraint = err.index ?? (err.parent as { constraint?: string }).constraint;
+    if (constraint === USERS_EMPLOYEE_FK) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Employee not found', { field: 'employeeId' });
+    }
+  }
   if (err instanceof UniqueConstraintError) {
     const field = Object.keys(err.fields ?? {}).includes('employee_id') ? 'employeeId' : 'email';
     throw new AppError(409, 'CONFLICT', `A user with this ${field} already exists`, { field });

@@ -5,7 +5,7 @@ import { up as seedCompanySettings } from '../src/db/migrations/0009-seed-compan
 import { auditService } from '../src/modules/audit/index.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
 import { actorWith, call, type Actor } from './setup/actors.ts';
-import { resetDb, testSequelize } from './setup/db.ts';
+import { resetDb, resetSettings, testSequelize } from './setup/db.ts';
 
 const TIN = '123-456-789-000';
 const TIN_DIGITS = '123456789000';
@@ -38,14 +38,12 @@ afterAll(async () => {
 
 beforeEach(async () => {
   // The company and settings tables survive resetDb; put them back to the seeded state.
-  await testSequelize.query('DELETE FROM companies');
-  await testSequelize.query('DELETE FROM system_settings');
-  await seedCompanySettings({ context: testSequelize.getQueryInterface() });
+  await resetSettings();
   await testSequelize.query('TRUNCATE audit.audit_logs RESTART IDENTITY');
 });
 
 describe('seed', () => {
-  it('has the placeholder company and the six defaults', async () => {
+  it('has the placeholder company and the default settings', async () => {
     const company = (await call(app, admin, 'GET', '/api/v1/company')).body.company;
     expect(company).toMatchObject({
       legalName: 'Company name not set',
@@ -57,6 +55,8 @@ describe('seed', () => {
     expect(data.map((s: { key: string }) => s.key)).toEqual([
       'app.currency',
       'app.timezone',
+      'employee.numberPattern',
+      'import.employeeNoPadLength',
       'payslip.acknowledgementText',
       'payslip.certifierName',
       'payslip.certifierTitle',
@@ -159,10 +159,11 @@ describe('company', () => {
     const text = JSON.stringify(row);
     expect(text).not.toContain(TIN_DIGITS);
     expect(text).not.toContain(TIN);
-    expect(text).not.toContain('11-2222222-3');
+    // Employer registration numbers belong to the company, not a person: visible in the audit.
+    expect(row.after).toMatchObject({ sssEmployerNo: '11-2222222-3' });
     expect(row.actor_user_id).toBe(admin.id);
-    expect(row.before).toMatchObject({ legalName: 'Company name not set', taxIdLast4: null });
-    expect(row.after).toMatchObject({ legalName: 'Audited Co', taxIdLast4: '9000', version: 2 });
+    expect(row.before).toMatchObject({ legalName: 'Company name not set', tinLast4: null });
+    expect(row.after).toMatchObject({ legalName: 'Audited Co', tinLast4: '9000', version: 2 });
     expect(await auditService.verifyChain()).toMatchObject({ ok: true });
   });
 });

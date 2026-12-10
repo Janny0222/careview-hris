@@ -56,6 +56,16 @@ async function createUser(
 }
 
 describe('log redaction', () => {
+  it('masks employee gov IDs and pay by path', () => {
+    const lines: string[] = [];
+    const log = createLogger('info', { write: (s: string) => void lines.push(s) });
+    log.info({ employee: { sss: '3412345678', baseRate: '25000.00' } }, 'employee loaded');
+    const text = lines.join('');
+    expect(text).not.toContain('3412345678');
+    expect(text).not.toContain('25000.00');
+    expect(text).toContain('[REDACTED]');
+  });
+
   beforeEach(resetDb);
 
   it('no cookie, token, password or TOTP value reaches the logs', async () => {

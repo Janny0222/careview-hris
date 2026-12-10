@@ -43,3 +43,10 @@ afterEach(() => {
 afterAll(() => {
   server.close();
 });
+
+// jsdom has no ResizeObserver; Radix checkboxes and popper-based parts measure with it.
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};

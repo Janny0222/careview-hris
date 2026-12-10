@@ -1,46 +1,23 @@
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
-import { currentTotp } from './utils/totp.ts';
-
-const password = process.env.DEMO_PASSWORD;
-if (!password) throw new Error('DEMO_PASSWORD is required; run via `pnpm e2e`');
-
-const secrets = JSON.parse(
-  readFileSync(path.join(import.meta.dirname, '.demo-secrets.json'), 'utf8'),
-) as Record<string, { totpSecret: string }>;
+import { expect, test } from '@playwright/test';
+import {
+  BOOKKEEPING_EMAIL,
+  EMPLOYEE_EMAIL,
+  HR_EMAIL,
+  PAYROLL_EMAIL,
+  signIn,
+} from './utils/auth.ts';
 
 const ROLES = [
-  { email: 'hr.admin@demo.careview.test', landing: '/hr', heading: 'HR dashboard', mfa: true },
+  { email: HR_EMAIL, landing: '/hr', heading: 'HR dashboard', mfa: true },
+  { email: PAYROLL_EMAIL, landing: '/payroll', heading: 'Payroll dashboard', mfa: true },
   {
-    email: 'payroll@demo.careview.test',
-    landing: '/payroll',
-    heading: 'Payroll dashboard',
-    mfa: true,
-  },
-  {
-    email: 'bookkeeping@demo.careview.test',
+    email: BOOKKEEPING_EMAIL,
     landing: '/bookkeeping',
     heading: 'Bookkeeping dashboard',
     mfa: true,
   },
-  { email: 'employee@demo.careview.test', landing: '/me', heading: 'My home', mfa: false },
+  { email: EMPLOYEE_EMAIL, landing: '/me', heading: 'My home', mfa: false },
 ] as const;
-
-async function signIn(page: Page, email: string, mfa: boolean): Promise<void> {
-  await page.goto('/login');
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password!);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  if (mfa) {
-    await expect(page).toHaveURL(/\/login\/mfa$/);
-    const secret = secrets[email]?.totpSecret;
-    if (!secret) throw new Error(`no TOTP secret for ${email}; run the demo seed`);
-    // The six-digit field auto-submits when complete.
-    await page.getByLabel('Verification code').pressSequentially(await currentTotp(secret));
-  }
-}
-
 const PRIVILEGED = ROLES.filter((r) => r.mfa);
 const EMPLOYEE = ROLES[3];
 

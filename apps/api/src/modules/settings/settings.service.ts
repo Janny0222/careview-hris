@@ -55,16 +55,6 @@ export function toCompanyDto(row: CompanyRow): CompanyDto {
   };
 }
 
-/**
- * The audit view of a company. The audit redactor masks keys matching `tin`, `sss`, ..., which
- * would also mask `tinLast4`, so the last four digits go under `taxIdLast4`. The TIN itself is
- * never part of it; the redactor still masks the employer numbers.
- */
-function auditView(row: CompanyRow) {
-  const { tinLast4, ...rest } = toCompanyDto(row);
-  return { ...rest, taxIdLast4: tinLast4 };
-}
-
 export function createSettingsService(
   repo: SettingsRepository = settingsRepository,
   audit: AuditService = auditService,
@@ -107,8 +97,8 @@ export function createSettingsService(
             actorUserId: actorId,
             actorIp: meta.ip,
             correlationId: meta.correlationId,
-            before: auditView(before),
-            after: auditView(after),
+            before: toCompanyDto(before),
+            after: toCompanyDto(after),
           },
           { transaction },
         );

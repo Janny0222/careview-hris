@@ -14,7 +14,7 @@ export interface RouteDocs {
   /** 2xx response body; omitted for 204. Defaults to a generic object. */
   response?: ZodType;
   /** Success status code. Defaults to 200. */
-  status?: 200 | 201 | 204;
+  status?: 200 | 201 | 202 | 204;
 }
 
 /** Placeholder for responses that have no dedicated schema yet. */

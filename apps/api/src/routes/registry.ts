@@ -1,7 +1,32 @@
 import type { PermissionKey } from '@careview/shared';
 import {
   activateSchema,
+  archiveDocumentSchema,
+  createDocumentSchema,
+  updateDocumentSchema,
+  cancelImportSchema,
+  confirmImportSchema,
+  createMappingProfileSchema,
+  importMappingSchema,
+  importRowsQuerySchema,
+  listImportsQuerySchema,
+  updateMappingProfileSchema,
+  archiveEmployeeSchema,
+  archiveOrgSchema,
+  bankAccountSchema,
+  createEmployeeSchema,
+  employmentChangeSchema,
+  listEmployeesQuerySchema,
+  revealSchema,
+  salaryChangeSchema,
+  setGovIdsSchema,
+  statusChangeSchema,
+  updateEmployeeSchema,
   auditListQuerySchema,
+  listOrgQuerySchema,
+  orgCreateDocsSchema,
+  orgKindSchema,
+  orgUpdateDocsSchema,
   loginRequestSchema,
   assignRolesSchema,
   createUserSchema,
@@ -22,7 +47,11 @@ import { listEnvelope, type RouteDocs } from './route-docs.ts';
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 const idParam = z.object({ id: z.uuid() });
+const documentParams = z.object({ id: z.uuid(), docId: z.uuid() });
+const ownDocumentParams = z.object({ docId: z.uuid() });
 const settingKeyParam = z.object({ key: settingKeySchema });
+const orgKindParam = z.object({ kind: orgKindSchema });
+const orgRecordParams = z.object({ kind: orgKindSchema, id: z.uuid() });
 
 export interface RouteRef {
   method: HttpMethod;
@@ -244,6 +273,412 @@ export const routeRegistry: readonly RouteSpec[] = [
       params: settingKeyParam,
       body: updateSettingSchema,
     },
+  },
+
+  // Organization master data. An unknown :kind is 404.
+  {
+    method: 'GET',
+    path: '/api/v1/org/:kind',
+    permission: 'org:read',
+    docs: {
+      summary: 'List branches, departments, positions, cost centers or employment types',
+      params: orgKindParam,
+      query: listOrgQuerySchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/org/:kind',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Create an organization record',
+      description: 'The body depends on :kind. 409 CONFLICT when the code is already in use.',
+      params: orgKindParam,
+      body: orgCreateDocsSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/org/:kind/:id',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Update an organization record (optimistic version check)',
+      description: 'The body depends on :kind. 409 VERSION_CONFLICT when the version is stale.',
+      params: orgRecordParams,
+      body: orgUpdateDocsSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/org/:kind/:id/archive',
+    permission: 'org:manage',
+    docs: {
+      summary: 'Archive an organization record; its code can then be reused',
+      params: orgRecordParams,
+      body: archiveOrgSchema,
+    },
+  },
+
+  // Employees (201 file). Current assignment and status are the history rows covering today
+  // (Asia/Manila). Gov IDs and bank accounts are always masked to `{ last4 }`; birthDate,
+  // address and currentSalary need employee:read:sensitive.
+  {
+    method: 'GET',
+    path: '/api/v1/employees',
+    permission: 'employee:read:directory',
+    docs: {
+      summary: 'Employee directory (search, filter, sort, paginate)',
+      query: listEmployeesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees',
+    permission: 'employee:create',
+    docs: {
+      summary: 'Create an employee with the starting assignment, status and salary',
+      description:
+        '400 VALIDATION_FAILED {field:"employeeNo"} when the number fails employee.numberPattern; 409 CONFLICT {field} for a duplicate employee number, company email or gov ID.',
+      body: createEmployeeSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id',
+    permission: 'employee:read:all',
+    docs: { summary: 'Get an employee (masked IDs)', params: idParam },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/employees/:id',
+    permission: 'employee:update',
+    docs: {
+      summary: "Update an employee's personal fields (optimistic version check)",
+      description: '409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: updateEmployeeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/archive',
+    permission: 'employee:archive',
+    docs: { summary: 'Archive an employee', params: idParam, body: archiveEmployeeSchema },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/history',
+    permission: 'employee:read:all',
+    docs: {
+      summary: 'Employee timeline: HIRED, TRANSFER, STATUS and SALARY events',
+      description: 'SALARY events are included only with employee:read:sensitive.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/employment',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the assignment from a date',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT.',
+      params: idParam,
+      body: employmentChangeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/status',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the employment status from a date',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT.',
+      params: idParam,
+      body: statusChangeSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/salary',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Change the salary from a date (reason required)',
+      description:
+        'Same date as the latest row corrects it; an earlier date is 409 EFFECTIVE_DATE_CONFLICT. baseRate is a decimal string.',
+      params: idParam,
+      body: salaryChangeSchema,
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employees/:id/gov-ids',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Set or clear government IDs (reason required)',
+      description: '409 CONFLICT {field} when another employee has the same ID.',
+      params: idParam,
+      body: setGovIdsSchema,
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employees/:id/bank-account',
+    permission: 'employee:update',
+    docs: {
+      summary: 'Set the primary payroll bank account from a date (reason required)',
+      params: idParam,
+      body: bankAccountSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/salary-history',
+    permission: 'employee:read:sensitive',
+    docs: { summary: 'Salary history, newest first', params: idParam },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/reveal',
+    permission: 'employee:read:sensitive',
+    docs: {
+      summary: 'Reveal one full government ID or bank account number',
+      description:
+        'Returns { value }. Audited as employee.sensitive_revealed with the field and reason, never the value.',
+      params: idParam,
+      body: revealSchema,
+    },
+  },
+
+  // Employee documents. Uploads are quarantined (scanStatus PENDING) until the scan job marks them
+  // CLEAN; only a CLEAN file can be downloaded. A document of another employee is 404.
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/documents',
+    permission: 'employee:document:read',
+    docs: { summary: "List an employee's live documents", params: idParam, response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/documents',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Upload a document (multipart: file, title, category, employeeVisible)',
+      description:
+        'multipart/form-data. Only PDF, PNG and JPEG whose content matches the extension (422 FILE_REJECTED otherwise); 413 PAYLOAD_TOO_LARGE over the upload limit. Answers 201 with scanStatus PENDING.',
+      params: idParam,
+      body: createDocumentSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/employees/:id/documents/:docId',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Update a document title, category or employee visibility (version check)',
+      description: '409 VERSION_CONFLICT when the version is stale.',
+      params: documentParams,
+      body: updateDocumentSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employees/:id/documents/:docId/archive',
+    permission: 'employee:document:manage',
+    docs: {
+      summary: 'Archive a document (reason required)',
+      params: documentParams,
+      body: archiveDocumentSchema,
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/documents/:docId/download',
+    permission: 'employee:document:read',
+    docs: {
+      summary: 'Download a document',
+      description:
+        'Streams the file as an attachment (no-store, nosniff). 409 FILE_NOT_AVAILABLE unless the file is CLEAN. Audited as document.downloaded.',
+      params: documentParams,
+    },
+  },
+
+  // The signed-in user's own records: the employee comes from users.employee_id, never a param.
+  {
+    method: 'GET',
+    path: '/api/v1/me/profile',
+    permission: 'self:read',
+    docs: {
+      summary: "The signed-in user's own employee record (404 when none is linked)",
+      description:
+        'Gov IDs are masked; the employee sees their own salary, birth date and address.',
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/documents',
+    permission: 'self:read',
+    docs: {
+      summary: "The signed-in employee's own employee-visible documents",
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/documents/:docId/download',
+    permission: 'self:read',
+    docs: {
+      summary: "Download one of the signed-in employee's own visible documents",
+      description:
+        "404 unless the document is the caller's own, employee-visible and not archived.",
+      params: ownDocumentParams,
+    },
+  },
+
+  // Employee imports (all employee:import). Upload stores the file privately (kept 2 years, not
+  // scanned: Decision 10) and detects the header; validation always runs as a job (Decision 6).
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/template',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Download the employee import template (careview-employee-template.xlsx)',
+      description: 'An .xlsx attachment with drop-downs of the live organization codes.',
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports',
+    permission: 'employee:import',
+    docs: { summary: 'List import batches', query: listImportsQuerySchema, response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Upload an employee masterlist (multipart: file)',
+      description:
+        'multipart/form-data, .xlsx or .csv only (422 FILE_REJECTED otherwise; a non-UTF-8 CSV gets "Save the file as CSV UTF-8"); 413 over the upload limit. Answers 201 { batch, detection, sampleRows, profileApplied }: status MAPPED when a saved profile matches the headers, else PARSED. Audited as import.uploaded with the sha256 only.',
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id',
+    permission: 'employee:import',
+    docs: { summary: 'Get an import batch with its stats', params: idParam },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/employee-imports/:id/mapping',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Set the sheet, header row, column mapping and date format',
+      description:
+        'From PARSED, MAPPED or VALIDATED (409 INVALID_STATE otherwise); clears staged rows and sets MAPPED. Employee Number must be mapped (400). 409 VERSION_CONFLICT on a stale version.',
+      params: idParam,
+      body: importMappingSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/validate',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Start the validation job',
+      description:
+        'From MAPPED only (409 INVALID_STATE otherwise). Sets VALIDATING and answers 202 { jobId }; poll GET /jobs/:id, then the batch.',
+      params: idParam,
+      status: 202,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/confirm',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Confirm a validated batch and start the commit job',
+      description:
+        'From VALIDATED only (409 INVALID_STATE otherwise, including a second confirm); 409 VERSION_CONFLICT on a stale version. mode CREATE_ONLY skips rows of existing employees, UPDATE_ONLY skips new ones. Salary, gov ID and status changes on update rows apply only when their sensitiveGroups entry is ticked (otherwise the row gets SENSITIVE_SKIPPED); ticking any needs a reason of at least 10 characters (400). Sets CONFIRMED, audits import.confirmed and answers 202 { jobId }.',
+      params: idParam,
+      body: confirmImportSchema,
+      status: 202,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id/rows',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Staged rows with their issues (UPDATE rows carry a diff; gov IDs as last 4 only)',
+      params: idParam,
+      query: importRowsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/employee-imports/:id/cancel',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Cancel a batch before it is confirmed',
+      description:
+        '409 INVALID_STATE once confirmed. Staged rows are deleted. Audited as import.cancelled.',
+      params: idParam,
+      body: cancelImportSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employee-imports/:id/error-report',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Download the error report (.xlsx of the INVALID and DUPLICATE rows)',
+      description:
+        '404 until validation has produced one; 409 FILE_NOT_AVAILABLE if the file is gone. Audited as import.error_report_downloaded.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/import-mapping-profiles',
+    permission: 'employee:import',
+    docs: { summary: 'List saved column-mapping profiles' },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/import-mapping-profiles',
+    permission: 'employee:import',
+    docs: {
+      summary: "Save a batch's mapping as a named profile",
+      description:
+        'Copies the mapping, date format and header signature of the batch; a later upload with the same headers is mapped automatically. 409 CONFLICT on a duplicate name.',
+      body: createMappingProfileSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/import-mapping-profiles/:id',
+    permission: 'employee:import',
+    docs: {
+      summary: 'Rename a profile or change its mapping (version check)',
+      params: idParam,
+      body: updateMappingProfileSchema,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/import-mapping-profiles/:id',
+    permission: 'employee:import',
+    docs: { summary: 'Delete a mapping profile', params: idParam, status: 204 },
   },
 
   // Background jobs. `permission: null` on purpose: the creator may read their own job even

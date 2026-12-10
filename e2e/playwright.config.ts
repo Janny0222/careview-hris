@@ -27,6 +27,16 @@ export default defineConfig({
       cwd: '..',
     },
     {
+      // Imports validate and commit as jobs, and uploads are scanned by the real clamd
+      // (compose-clamav-1 on 3310, started by `pnpm db:up`). No url: always a fresh worker.
+      name: 'worker',
+      command: 'pnpm --filter @careview/api worker',
+      wait: { stdout: /worker started/ },
+      env: { CLAMAV_HOST: process.env.CLAMAV_HOST ?? 'localhost' },
+      timeout: 120_000,
+      cwd: '..',
+    },
+    {
       command: 'pnpm --filter @careview/web dev',
       url: 'http://localhost:5173',
       reuseExistingServer: reuse,

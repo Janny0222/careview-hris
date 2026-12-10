@@ -15,7 +15,8 @@ concurrency:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Includes waiting for clamd below (a fresh signature download takes 2-5 min).
+    timeout-minutes: 40
 
     services:
       postgres:
@@ -31,6 +32,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      clamav:
+        # The e2e worker scans uploads with the real clamd (CLAMAV_HOST in the E2E step), and
+        # the API's clamd integration test runs when it is reachable. A fresh container
+        # downloads the signatures first: Actions waits for health, so allow ~10 min.
+        image: clamav/clamav:1.5.5
+        ports:
+          - 3310:3310
+        options: >-
+          --health-cmd "/usr/local/bin/clamdcheck.sh"
+          --health-interval 15s
+          --health-timeout 10s
+          --health-retries 40
+          --health-start-period 120s
 
     # DEV/CI-ONLY values (same throwaways as apps/api/.env.example); used by e2e's dev servers.
     env:
@@ -81,6 +95,9 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           NODE_ENV: development # dev servers over plain http (non-Secure cookies)
+          # The clamav service; e2e/playwright.config.ts passes it to the worker it starts. Set
+          # here only, so pnpm test keeps its own scanner setup.
+          CLAMAV_HOST: localhost
         run: pnpm e2e
 
       - name: Upload Playwright report

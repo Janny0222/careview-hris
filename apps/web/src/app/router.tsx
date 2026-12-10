@@ -38,6 +38,12 @@ const CompanySettingsPage = lazyPage(
   () => import('@/features/admin/CompanySettingsPage'),
   'CompanySettingsPage',
 );
+const OrgPage = lazyPage(() => import('@/features/org/OrgPage'), 'OrgPage');
+const EmployeesPage = lazyPage(() => import('@/features/employees/EmployeesPage'), 'EmployeesPage');
+const ImportWizardPage = lazyPage(
+  () => import('@/features/employee-imports/ImportWizardPage'),
+  'ImportWizardPage',
+);
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -111,6 +117,31 @@ const pages: RouteObject[] = [
             element: (
               <RequirePermission permission="company:read">
                 {inShell(<CompanySettingsPage />)}
+              </RequirePermission>
+            ),
+          },
+          { path: '/hr/org', element: <Navigate to="/hr/org/branches" replace /> },
+          {
+            path: '/hr/org/:kind',
+            element: (
+              <RequirePermission permission="org:read">{inShell(<OrgPage />)}</RequirePermission>
+            ),
+          },
+          {
+            // Ranks above /employees/:employeeNo, so "import" is never read as an employee number.
+            path: '/employees/import/:batchId?',
+            element: (
+              <RequirePermission permission="employee:import">
+                {inShell(<ImportWizardPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            // One route for the directory and the open record, so the filters survive the drawer.
+            path: '/employees/:employeeNo?',
+            element: (
+              <RequirePermission permission="employee:read:directory">
+                {inShell(<EmployeesPage />)}
               </RequirePermission>
             ),
           },

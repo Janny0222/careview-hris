@@ -99,12 +99,16 @@ describe('identity and platform schema', () => {
        VALUES ('${u!.id}', 'same', uuidv7(), now() + interval '1 day')`;
     await testSequelize.query(ins);
     await expect(testSequelize.query(ins)).rejects.toMatchObject({ name: "SequelizeUniqueConstraintError" });
+    const [emp] = await rows<{ id: string }>(
+      `INSERT INTO employees (employee_no, last_name, first_name, company_id, date_hired)
+       VALUES ('SCH1', 'Doe', 'Sam', (SELECT id FROM companies LIMIT 1), '2024-01-01') RETURNING id`,
+    );
     await testSequelize.query(
-      "INSERT INTO users (email, password_hash, employee_id) VALUES ('e1@x.test', 'h', '0190a000-0000-7000-8000-000000000001')",
+      `INSERT INTO users (email, password_hash, employee_id) VALUES ('e1@x.test', 'h', '${emp!.id}')`,
     );
     await expect(
       testSequelize.query(
-        "INSERT INTO users (email, password_hash, employee_id) VALUES ('e2@x.test', 'h', '0190a000-0000-7000-8000-000000000001')",
+        `INSERT INTO users (email, password_hash, employee_id) VALUES ('e2@x.test', 'h', '${emp!.id}')`,
       ),
     ).rejects.toMatchObject({ name: "SequelizeUniqueConstraintError" });
   });

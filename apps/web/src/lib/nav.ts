@@ -1,14 +1,17 @@
 import type { MeDto, PermissionKey, RoleCode } from '@careview/shared';
 import {
   Building2,
+  FileUp,
   LayoutDashboard,
+  Network,
   ScrollText,
   ShieldCheck,
+  UserRound,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 
-export type NavGroup = 'Overview' | 'Administration';
+export type NavGroup = 'Overview' | 'People' | 'Administration';
 
 export interface NavItem {
   key: string;
@@ -40,6 +43,23 @@ export function isBackOffice(me: MeDto): boolean {
   return me.roles.some((r) => r !== 'EMPLOYEE');
 }
 
+const PEOPLE_ITEMS: readonly Omit<NavItem, 'group'>[] = [
+  {
+    key: 'employees',
+    label: 'Employees',
+    to: '/employees',
+    icon: UserRound,
+    permission: 'employee:read:directory',
+  },
+  {
+    key: 'employee-import',
+    label: 'Import employees',
+    to: '/employees/import',
+    icon: FileUp,
+    permission: 'employee:import',
+  },
+];
+
 const ADMIN_ITEMS: readonly Omit<NavItem, 'group'>[] = [
   { key: 'users', label: 'Users', to: '/hr/users', icon: Users, permission: 'user:read' },
   { key: 'roles', label: 'Roles', to: '/hr/roles', icon: ShieldCheck, permission: 'role:read' },
@@ -49,6 +69,13 @@ const ADMIN_ITEMS: readonly Omit<NavItem, 'group'>[] = [
     to: '/hr/company',
     icon: Building2,
     permission: 'company:read',
+  },
+  {
+    key: 'organization',
+    label: 'Organization',
+    to: '/hr/org/branches',
+    icon: Network,
+    permission: 'org:read',
   },
   { key: 'audit', label: 'Audit log', to: '/hr/audit', icon: ScrollText, permission: 'audit:read' },
 ];
@@ -62,10 +89,11 @@ export function buildNav(me: MeDto): NavItem[] {
     icon: LayoutDashboard,
     group: 'Overview',
   };
-  const admin = ADMIN_ITEMS.filter(
-    (item) => !item.permission || me.permissions.includes(item.permission),
-  ).map((item): NavItem => ({ ...item, group: 'Administration' }));
-  return [dashboard, ...admin];
+  const visible = (items: readonly Omit<NavItem, 'group'>[], group: NavGroup): NavItem[] =>
+    items
+      .filter((item) => !item.permission || me.permissions.includes(item.permission))
+      .map((item): NavItem => ({ ...item, group }));
+  return [dashboard, ...visible(PEOPLE_ITEMS, 'People'), ...visible(ADMIN_ITEMS, 'Administration')];
 }
 
 /** Page titles for breadcrumbs, keyed by path. The last crumb is the page itself. */
@@ -77,9 +105,23 @@ const CRUMBS: Record<string, string[]> = {
   '/hr/roles': ['Administration', 'Roles'],
   '/hr/company': ['Administration', 'Company & Settings'],
   '/hr/audit': ['Administration', 'Audit log'],
+  '/hr/org/branches': ['Administration', 'Organization', 'Branches'],
+  '/hr/org/departments': ['Administration', 'Organization', 'Departments'],
+  '/hr/org/positions': ['Administration', 'Organization', 'Positions'],
+  '/hr/org/cost-centers': ['Administration', 'Organization', 'Cost centers'],
+  '/hr/org/employment-types': ['Administration', 'Organization', 'Employment types'],
+  '/employees': ['People', 'Employees'],
+  '/employees/import': ['People', 'Import employees'],
 };
 
 export function breadcrumbsFor(pathname: string): string[] {
   const normalised = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  return CRUMBS[normalised] ?? [];
+  // An open employee record (/employees/0007) sits under the directory.
+  // A batch being resumed (/employees/import/<id>) sits under the import page.
+  const key = /^\/employees\/import\/[^/]+$/.test(normalised)
+    ? '/employees/import'
+    : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
+      ? '/employees'
+      : normalised;
+  return CRUMBS[key] ?? [];
 }

@@ -1,3 +1,5 @@
+import { up as seedCompanySettings } from '../../src/db/migrations/0009-seed-company-settings.ts';
+import { up as seedPhase3Settings } from '../../src/db/migrations/0011-phase3-permissions-settings.ts';
 import { createSequelize } from '../../src/db/sequelize.ts';
 
 /** Owner-role connection to the test DB (needed for TRUNCATE and DDL in tests). */
@@ -14,7 +16,23 @@ const KEEP_TABLES = [
   'role_permissions',
   'companies',
   'system_settings',
+  'employment_types',
 ];
+
+/** Settings migrations, in order: the single source for what a fresh database holds. */
+const SETTINGS_MIGRATIONS = [seedCompanySettings, seedPhase3Settings];
+
+/**
+ * Puts the company and every seeded setting back to their migrated state (tests that edit them
+ * call this so later files still find the rows). Replays each settings migration's `up`.
+ */
+export async function resetSettings(): Promise<void> {
+  await testSequelize.query('DELETE FROM companies');
+  await testSequelize.query('DELETE FROM system_settings');
+  for (const up of SETTINGS_MIGRATIONS) {
+    await up({ context: testSequelize.getQueryInterface() });
+  }
+}
 
 /** Truncates every public table except `schema_migrations` and the migration-seeded tables. */
 export async function resetDb(): Promise<void> {

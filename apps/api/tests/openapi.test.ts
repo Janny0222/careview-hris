@@ -92,6 +92,7 @@ describe('api docs endpoints', () => {
         ...process.env,
         NODE_ENV: 'production',
         PUBLIC_BASE_URL: 'https://hris.example.com',
+        FILE_STORAGE_DIR: '/var/lib/careview/files',
       }),
     });
     for (const path of ['/api/docs', '/api/docs/openapi.json', '/api/docs/init.js']) {

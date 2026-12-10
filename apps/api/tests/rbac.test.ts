@@ -177,14 +177,14 @@ describe('safeguards', () => {
     const app = createApp();
     const a = await actorWith(['SUPER_ADMIN']);
     const target = await createUser(['EMPLOYEE']);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(0);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
     const res = await call(app, a, 'PUT', `/api/v1/users/${target.id.toUpperCase()}/roles`, {
       roles: ['BOOKKEEPER'],
       reason: 'r',
     });
     expect(res.status).toBe(200);
     expect((await auditRows('user.roles_changed'))[0]!.resource_id).toBe(target.id);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(3);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(6);
   });
 
   it('refused safeguards are logged as warnings (no audit row)', async () => {
@@ -250,7 +250,7 @@ describe('safeguards', () => {
         `INSERT INTO roles (code, name) VALUES ('TEST_CLERK', 'Test clerk');
          INSERT INTO role_permissions (role_id, permission_id)
            SELECT r.id, p.id FROM roles r, permissions p
-           WHERE r.code = 'TEST_CLERK' AND p.key IN ('role:assign', 'user:create', 'user:read')`,
+           WHERE r.code = 'TEST_CLERK' AND p.key IN ('role:assign', 'user:create', 'user:read', 'self:read')`,
       );
       try {
         const user = await createUser([]);
@@ -282,7 +282,7 @@ describe('safeguards', () => {
           reason: 'promote',
         });
         expect(res.status).toBe(422);
-        // EMPLOYEE carries no permissions, so it is a subset of anything.
+        // EMPLOYEE carries only self:read, which the clerk holds, so it is a subset.
         res = await call(app, clerk, 'PUT', `/api/v1/users/${target.id}/roles`, {
           roles: ['EMPLOYEE'],
           reason: 'fine',
@@ -331,28 +331,31 @@ describe('safeguards', () => {
     const app = createApp();
     const a = await actorWith(['SUPER_ADMIN']);
     const target = await createUser(['EMPLOYEE']);
-    expect([...(await rbacService.getEffectivePermissions(target.id))]).toEqual([]);
+    expect([...(await rbacService.getEffectivePermissions(target.id))]).toEqual(['self:read']);
     await call(app, a, 'PUT', `/api/v1/users/${target.id}/roles`, {
       roles: ['BOOKKEEPER'],
       reason: 'r',
     });
     expect([...(await rbacService.getEffectivePermissions(target.id))].sort()).toEqual([
       'company:read',
+      'employee:read:directory',
       'job:read',
+      'org:read',
+      'self:read',
       'settings:read',
     ]);
   });
 
   it('permissions are cached: a direct database change is not seen until invalidated', async () => {
     const target = await createUser(['EMPLOYEE']);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(0);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
     await testSequelize.query(
       `INSERT INTO user_roles (user_id, role_id) SELECT :id, id FROM roles WHERE code = 'BOOKKEEPER'`,
       { replacements: { id: target.id } },
     );
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(0);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
     rbacService.invalidate(target.id);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(3);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(6);
   });
 });
 
@@ -535,8 +538,21 @@ describe('user administration', () => {
     const app = createApp();
     const sa = await actorWith(['SUPER_ADMIN']);
     const u = await createUser(['EMPLOYEE'], 'old@example.test');
-    const employeeId = '0190a000-0000-7000-8000-000000000001';
+    // users.employee_id is a foreign key now: an unknown id is a 400, a real employee links.
     let res = await call(app, sa, 'PATCH', `/api/v1/users/${u.id}`, {
+      employeeId: '0190a000-0000-7000-8000-000000000001',
+      version: 1,
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    const [emp] = (
+      await testSequelize.query(
+        `INSERT INTO employees (employee_no, last_name, first_name, company_id, date_hired)
+         VALUES ('RB1', 'Doe', 'Sam', (SELECT id FROM companies LIMIT 1), '2024-01-01') RETURNING id`,
+      )
+    )[0] as { id: string }[];
+    const employeeId = emp!.id;
+    res = await call(app, sa, 'PATCH', `/api/v1/users/${u.id}`, {
       email: 'New@Example.test',
       employeeId,
       version: 1,
@@ -660,15 +676,22 @@ describe('user administration', () => {
       'PAYROLL_OFFICER',
       'SUPER_ADMIN',
     ]);
-    expect(res.body.data[1].permissions).toEqual([]);
-    expect(res.body.data[3].permissions).toHaveLength(13);
+    expect(res.body.data[1].permissions).toEqual(['self:read']);
+    expect(res.body.data[3].permissions).toHaveLength(25);
   });
 
   it('/auth/me reports permissions from rbacService', async () => {
     const app = createApp();
     const bk = await actorWith(['BOOKKEEPER']);
     const res = await me(app, bk);
-    expect(res.body.permissions).toEqual(['company:read', 'job:read', 'settings:read']);
+    expect(res.body.permissions).toEqual([
+      'company:read',
+      'employee:read:directory',
+      'job:read',
+      'org:read',
+      'self:read',
+      'settings:read',
+    ]);
   });
 
   it('escapeLike escapes the escape character and both wildcards', () => {

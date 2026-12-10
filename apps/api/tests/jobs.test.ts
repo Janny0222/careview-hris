@@ -9,6 +9,7 @@ import {
   findJobProgress,
   reportProgress,
 } from '../src/jobs/progress.ts';
+import { runEachJob } from '../src/jobs/run-job.ts';
 import { ensureQueues, QUEUES } from '../src/jobs/queues.ts';
 import { sequelize } from '../src/db/sequelize.ts';
 import { sequelizeTxAdapter } from '../src/db/tx-adapter.ts';
@@ -62,6 +63,12 @@ afterAll(async () => {
   await boss.stop({ graceful: true, timeout: 5000 });
   await sequelize.close();
   await testSequelize.close();
+});
+
+describe('queues', () => {
+  it('the import queue outlives a 50k-row commit (expiry 2 h, not the 15 min default)', async () => {
+    expect((await boss.getQueue(QUEUES.employeeImport))?.expireInSeconds).toBe(7200);
+  });
 });
 
 describe('transactional enqueue', () => {
@@ -179,6 +186,79 @@ describe('worker and progress', () => {
     await failJob(id, new AppError(422, 'VALIDATION_FAILED', 'Bad input'));
     expect((await findJobProgress(id))?.message).toBe('Bad input');
     await boss.deleteAllJobs(QUEUES.systemPing);
+  });
+});
+
+describe('per-job retry settlement', () => {
+  const workOptions = {
+    includeMetadata: true,
+    perJobResults: true,
+    pollingIntervalSeconds: 0.5,
+  } as const;
+
+  it('failure is final only on the last retry', async () => {
+    await resetDb();
+    const queue = 'test-always-fails';
+    await boss.createQueue(queue, { retryLimit: 1, retryDelay: 0 });
+    await boss.deleteAllJobs(queue);
+    const afterAttempt: (Awaited<ReturnType<typeof findJobProgress>> | null)[] = [];
+    await boss.work(queue, workOptions, async (jobs) => {
+      const results = await runEachJob(jobs, async () => {
+        throw new Error('boom');
+      });
+      // Observed before pg-boss sees the result, so the retry cannot have started yet.
+      afterAttempt.push(await findJobProgress(jobs[0]!.id));
+      return results;
+    });
+    try {
+      const id = await enqueue(queue, {}, { createdBy: null });
+      await waitFor(async () => (await findJobProgress(id))?.status === 'FAILED');
+      expect(afterAttempt).toHaveLength(2);
+      expect(afterAttempt[0]).toMatchObject({ status: 'QUEUED', message: 'Retrying…' });
+      expect(afterAttempt[1]).toMatchObject({ status: 'FAILED' });
+      await new Promise((r) => setTimeout(r, 2000));
+      expect((await findJobProgress(id))?.status).toBe('FAILED');
+      expect(afterAttempt).toHaveLength(2);
+    } finally {
+      await boss.offWork(queue, { wait: true });
+      await boss.deleteAllJobs(queue);
+    }
+  });
+
+  it('batch settles each job', async () => {
+    await resetDb();
+    const queue = 'test-batch';
+    await boss.createQueue(queue, { retryLimit: 0 });
+    await boss.deleteAllJobs(queue);
+    const ids: string[] = [];
+    for (let n = 0; n < 3; n += 1) ids.push(await enqueue(queue, { n }, { createdBy: null }));
+    let batches = 0;
+    await boss.work(queue, { ...workOptions, batchSize: 3 }, async (jobs) => {
+      batches += 1;
+      return runEachJob(jobs, async (job) => {
+        if ((job.data as { n: number }).n === 1) throw new Error('second job fails');
+        return { n: (job.data as { n: number }).n };
+      });
+    });
+    try {
+      const states = async () => {
+        const rows = await pgbossJobs(queue);
+        return ids.map((id) => rows.find((r) => r.id === id)?.state);
+      };
+      await waitFor(async () => {
+        const s = await states();
+        return !s.includes('created') && !s.includes('active') && s;
+      });
+      expect(batches).toBe(1);
+      expect(await states()).toEqual(['completed', 'failed', 'completed']);
+      const statuses = await Promise.all(
+        ids.map(async (id) => (await findJobProgress(id))?.status),
+      );
+      expect(statuses).toEqual(['COMPLETED', 'FAILED', 'COMPLETED']);
+    } finally {
+      await boss.offWork(queue, { wait: true });
+      await boss.deleteAllJobs(queue);
+    }
   });
 });
 

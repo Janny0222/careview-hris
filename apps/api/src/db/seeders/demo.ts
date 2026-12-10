@@ -6,7 +6,8 @@ import { QueryTypes } from 'sequelize';
 import { env, requireEnv } from '../../config/env.ts';
 import { hashPassword } from '../../modules/auth/password.ts';
 import { encrypt } from '../../utils/crypto.ts';
-import { createSequelize } from '../sequelize.ts';
+import { createSequelize, sequelize as appSequelize } from '../sequelize.ts';
+import { seedDemoEmployees } from './demo-employees.ts';
 
 /** Synthetic demo accounts only. Passwords come from DEMO_PASSWORD and are never stored in the repo. */
 const DEMO_USERS: ReadonlyArray<{ email: string; roles: RoleCode[] }> = [
@@ -16,6 +17,10 @@ const DEMO_USERS: ReadonlyArray<{ email: string; roles: RoleCode[] }> = [
   { email: 'bookkeeping@demo.careview.test', roles: ['BOOKKEEPER'] },
   { email: 'employee@demo.careview.test', roles: ['EMPLOYEE'] },
 ];
+
+/** The account linked to demo employee D0001, and the actor of the seeded (audited) records. */
+const EMPLOYEE_LINK = 'employee@demo.careview.test';
+const HR_ACTOR = 'hr.admin@demo.careview.test';
 
 const SECRETS_FILE = path.resolve(import.meta.dirname, '../../../../../e2e/.demo-secrets.json');
 const MIN_PASSWORD_LENGTH = 12;
@@ -33,6 +38,7 @@ async function main(): Promise<void> {
   // The migrator connection writes regardless of the app role's grants.
   const db = createSequelize(requireEnv(env, 'DATABASE_URL_MIGRATOR'));
   const secrets: Record<string, { totpSecret: string }> = {};
+  let employeeCount: number;
   try {
     const roleRows = await db.query<{ id: string; code: string }>('SELECT id, code FROM roles', {
       type: QueryTypes.SELECT,
@@ -97,14 +103,29 @@ async function main(): Promise<void> {
         );
       });
     }
+
+    // Synthetic org, employees and a document, written through the (audited) services as the
+    // demo HR admin, then the demo EMPLOYEE account is linked to D0001.
+    const actor = await db.query<{ id: string }>('SELECT id FROM users WHERE email = $1', {
+      bind: [HR_ACTOR],
+      type: QueryTypes.SELECT,
+    });
+    const demo = await seedDemoEmployees(actor[0]!.id);
+    await db.query(
+      'UPDATE users SET employee_id = $1, updated_at = now() WHERE email = $2 AND employee_id IS DISTINCT FROM $1',
+      { bind: [demo.linkedEmployeeId, EMPLOYEE_LINK] },
+    );
+    employeeCount = demo.employees;
   } finally {
     await db.close();
+    await appSequelize.close();
   }
 
   mkdirSync(path.dirname(SECRETS_FILE), { recursive: true });
   writeFileSync(SECRETS_FILE, `${JSON.stringify(secrets, null, 2)}\n`);
   console.log(
-    `seeded ${DEMO_USERS.length} demo users; TOTP secrets written to e2e/.demo-secrets.json`,
+    `seeded ${DEMO_USERS.length} demo users and ${employeeCount} synthetic employees; ` +
+      'TOTP secrets written to e2e/.demo-secrets.json',
   );
 }
 

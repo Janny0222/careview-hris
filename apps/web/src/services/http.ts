@@ -66,6 +66,18 @@ function pathOf(config: AxiosRequestConfig): string {
   return (path.split('?')[0] ?? '').replace(/\/+$/, '').toLowerCase();
 }
 
+/** The error code of a response body; a blob download carries the JSON envelope as a Blob. */
+async function errorCodeOf(data: unknown): Promise<unknown> {
+  if (data instanceof Blob) {
+    try {
+      return (JSON.parse(await data.text()) as { error?: { code?: unknown } }).error?.code;
+    } catch {
+      return undefined;
+    }
+  }
+  return (data as { error?: { code?: unknown } } | undefined)?.error?.code;
+}
+
 http.interceptors.response.use(undefined, async (error: unknown) => {
   if (!(error instanceof AxiosError) || error.response?.status !== 401 || !error.config) {
     throw error;
@@ -74,7 +86,7 @@ http.interceptors.response.use(undefined, async (error: unknown) => {
   // Only a missing/expired session is worth a refresh. Other 401 codes (MFA_INVALID on
   // enroll/confirm, INVALID_CREDENTIALS, ...) mean "wrong input": refreshing would rotate the
   // token for nothing and replaying would fail again and sign the user out.
-  const code = (error.response.data as { error?: { code?: unknown } } | undefined)?.error?.code;
+  const code = await errorCodeOf(error.response.data);
   if (code !== 'UNAUTHENTICATED' || NO_REFRESH.has(pathOf(config))) throw error;
   if (config._retried) {
     unauthorizedHandler?.();

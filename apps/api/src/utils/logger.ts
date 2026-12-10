@@ -15,6 +15,13 @@ export const REDACT_PATHS: readonly string[] = [
   '*.mfaSecret',
   '*.recoveryCodes',
   '*.totp',
+  '*.sss',
+  '*.philhealth',
+  '*.pagibig',
+  '*.tin',
+  '*.accountNo',
+  '*.bankAccountNo',
+  '*.baseRate',
 ];
 
 /** Builds a logger with the production redaction rules; tests pass their own destination. */

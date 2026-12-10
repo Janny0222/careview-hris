@@ -17,6 +17,11 @@ export const ERROR_CODES = [
   'MIN_SUPER_ADMINS',
   'PRIVILEGE_ESCALATION',
   'INVALID_TOKEN',
+  'INVALID_STATE',
+  'FILE_REJECTED',
+  'FILE_NOT_AVAILABLE',
+  'EFFECTIVE_DATE_CONFLICT',
+  'CONCURRENT_UPDATE',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

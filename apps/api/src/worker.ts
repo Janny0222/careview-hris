@@ -1,9 +1,11 @@
-import { env, requireEnv } from './config/env.ts';
+import { env, requireEnv, requireWorkerEnv } from './config/env.ts';
 import { sequelize } from './db/sequelize.ts';
 import { createBoss, setBoss } from './jobs/boss.ts';
 import { registerHandlers } from './jobs/handlers/index.ts';
 import { ensureQueues } from './jobs/queues.ts';
 import { logger } from './utils/logger.ts';
+
+requireWorkerEnv(env);
 
 // The app role (DATABASE_URL), never the migrator.
 const boss = createBoss(

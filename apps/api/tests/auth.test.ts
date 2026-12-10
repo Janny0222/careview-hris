@@ -122,7 +122,7 @@ describe('auth', () => {
           id: user.id,
           email: 'emp@example.test',
           roles: ['EMPLOYEE'],
-          permissions: [],
+          permissions: ['self:read'],
           mfaEnabled: false,
           mustEnrollMfa: false,
         },
@@ -363,7 +363,14 @@ describe('auth', () => {
       const res = await me(app, at);
       expect(res.status).toBe(200);
       expect(res.body.roles).toEqual(['BOOKKEEPER', 'EMPLOYEE']);
-      expect(res.body.permissions).toEqual(['company:read', 'job:read', 'settings:read']);
+      expect(res.body.permissions).toEqual([
+        'company:read',
+        'employee:read:directory',
+        'job:read',
+        'org:read',
+        'self:read',
+        'settings:read',
+      ]);
       expect(res.body.mustEnrollMfa).toBe(true);
     });
 

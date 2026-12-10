@@ -85,6 +85,16 @@ export async function failJob(jobId: string, err: unknown): Promise<void> {
   await JobProgress.update({ status: 'FAILED', message }, { where: { jobId } });
 }
 
+/**
+ * Records that an attempt failed and pg-boss will run the job again: back to QUEUED, never FAILED,
+ * so a client polling the job does not see a final failure that a retry may still turn around.
+ * The error goes to the log only.
+ */
+export async function markRetrying(jobId: string, err: unknown): Promise<void> {
+  logger.warn({ err, jobId }, 'background job attempt failed; will retry');
+  await JobProgress.update({ status: 'QUEUED', message: 'Retrying…' }, { where: { jobId } });
+}
+
 export interface JobProgressDto {
   id: string;
   queue: string;
