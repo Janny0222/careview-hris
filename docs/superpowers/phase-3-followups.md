@@ -49,6 +49,12 @@ system. Each one can lose data, leak personal data, or fail a request in a way u
   21 min from a measured 5,000-row run). If a commit still outlives the expiry, the retry finds
   the batch COMPLETED and `completeJob` stores an all-zero result over the progress row; the data
   stays correct. Fix: return the stored `stats.committed` on that path, or heartbeat.
+- **An import commit can still deadlock with an org-record edit (final re-review).** A commit
+  chunk takes the audit lock first. Its inserts then need a share lock on the branch or department
+  row, while an org edit locks that row (`organization.repository.ts:92`) and waits for the audit
+  lock. Postgres aborts one side: the org edit gets a retryable 409 `CONCURRENT_UPDATE`, or the job
+  retries the chunk. No data is lost. Full fix: take the audit lock last in the chunk. Waits on the
+  gov-ID unique index are similar.
 
 ## Cleanup
 
