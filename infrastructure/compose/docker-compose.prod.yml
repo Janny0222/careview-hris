@@ -88,8 +88,10 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      # Started, not healthy: the worker runs every job (imports included), and scanning fails
+      # safe (files stay PENDING, then ERROR) while clamd loads or cannot update signatures.
       clamav:
-        condition: service_healthy
+        condition: service_started
 
   web:
     build:

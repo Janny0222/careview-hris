@@ -79,8 +79,10 @@ The scratch container and network are always removed.
    written after the backup stay, unreferenced once the database is rolled back):
 
    ```sh
-   age -d -i /secure/careview-backup.key        </srv/careview-backups/careview-files-YYYYmmdd-HHMM.tar.age |
-     docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps -T api        sh -c 'cd "$FILE_STORAGE_DIR" && tar -xf -'
+   age -d -i /secure/careview-backup.key \
+     </srv/careview-backups/careview-files-YYYYmmdd-HHMM.tar.age |
+     docker compose -f infrastructure/compose/docker-compose.prod.yml run --rm --no-deps -T api \
+       sh -c 'cd "$FILE_STORAGE_DIR" && tar -xf -'
    ```
 
    Without `age` on the host, decrypt with the image instead:
@@ -186,6 +188,29 @@ terminates TLS, change these settings together, or every client will look like t
    `X-Forwarded-Proto` rather than appending to them unchecked. Do not publish the web ports
    anywhere except to that proxy.
 
+## ClamAV (malware scanner)
+
+The `clamav` service (`clamav/clamav:1.5.5`) scans every uploaded 201 document. Only the worker
+talks to it (`CLAMAV_HOST=clamav`, port 3310 on the compose network; not published on the host).
+
+- **Memory:** clamd holds the signature database in RAM: plan for about 1 to 1.5 GB, and up to
+  about 3 GB for a short time while it reloads updated signatures (the old and new databases are
+  both loaded). Size the host for this on top of postgres, api and worker.
+- **Network:** `freshclam` inside the container downloads signatures over outbound HTTPS
+  (`database.clamav.net`, a CDN). Allow it through the firewall or proxy. Without it the first
+  start never gets signatures and clamd never becomes healthy; later, signatures just go stale.
+- **Slow first start:** with an empty `clamdb` volume the download takes minutes (typically 2 to
+  5). The healthcheck allows `start_period` 300 s plus 10 x 30 s retries. Keep the `clamdb`
+  volume across upgrades so restarts only reload.
+- **When it is down or not ready:** nothing else stops. The worker depends on clamav only being
+  *started*, so imports and other jobs keep running. Uploads are still accepted but stay
+  `PENDING` (quarantined, not downloadable); the scan job retries with backoff (5 retries) and
+  then marks the file `ERROR` (still not downloadable, blob kept). A file is never `CLEAN`
+  without a scanner verdict. Once clamd is back, new uploads scan normally; a file left in
+  `ERROR` must be uploaded again.
+- **Check it:** `docker compose -f infrastructure/compose/docker-compose.prod.yml ps clamav`
+  (health) and `... logs clamav` (freshclam and clamd output).
+
 ## Recorded timings
 
 Local verification run on 2026-12-07 (Windows 11, Docker Desktop 29.9.3, Git Bash; `age` not
@@ -196,12 +221,18 @@ dominated by container start-up, not data volume.
 | Step | Command | Result | Time |
 | --- | --- | --- | --- |
 | Build images (cold cache) | `docker compose -f infrastructure/compose/docker-compose.prod.yml build` | api + web built | 103 s |
-| Start stack | `... up -d --wait` | postgres/api/web healthy, migrate exited 0 | 25 s |
+| Start stack | `... up -d --wait` | postgres/api/web healthy, migrate exited 0 (before clamav was added; see the note below) | 25 s |
 | Health | `curl -s localhost:8080/healthz` / `/readyz` | `{"status":"ok"}` both | < 1 s |
 | Backup | `backup.sh` | 80,989-byte `.dump.age`, audit head logged | 4 s |
 | Restore test | `restore-test.sh` | 13 tables counted, head present, `audit chain OK (1 entries)`, exit 0 | 12 s (decrypt + restore 6 s) |
 | Restore test, wrong key | `restore-test.sh` with another identity | `age: no identity matched`, exit 1, scratch removed | - |
 | Real restore | `restore.sh <file> --yes` on the throwaway stack | api/worker back, verifier OK | 11 s |
+
+Since Phase 3 the stack includes `clamav`, and `up -d --wait` also waits for its healthcheck:
+on a first start (empty `clamdb` volume) that is the signature download, typically 2 to 5
+minutes and up to ~10 (`start_period` plus retries), so 25 s no longer describes a fresh
+`up -d --wait`. With signatures already in the volume, clamd still needs about a minute to
+load them. See [ClamAV](#clamav-malware-scanner).
 
 Phase 3 run on 2026-12-10 (same machine, Docker Desktop, Git Bash, `age` via the image): a
 throwaway `careview-prod` stack (`postgres`, `migrate`, `api` only; 16 migrations) holding
@@ -214,8 +245,5 @@ and their three blobs.
 | Restore test | `restore-test.sh` | files archive ok (3 files, every restored row has its blob), `audit chain OK`, exit 0 | 13 s |
 | Restore test, row without blob | one more CLEAN row whose blob does not exist, new backup, `restore-test.sh` | `files archive lacks 1 blob(s) of restored file rows`, exit 1 | - |
 
-The file store restore step (3 above) was not run end to end. The throwaway stack was removed
-with `docker compose -p careview-prod down -v`.
-
-The throwaway stack and its volumes were removed afterwards with
-`docker compose -p careview-prod down -v`.
+The file store restore step (3 above) was not run end to end. The throwaway stack and its
+volumes were removed afterwards with `docker compose -p careview-prod down -v`.
