@@ -1,5 +1,5 @@
 import { revealSchema, type RevealableField } from '@careview/validation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FormAlert } from '@/components/app/common';
 import { Button } from '@/components/ui/button';
 import {
@@ -37,13 +37,20 @@ function RevealBody({
   const [reasonError, setReasonError] = useState<string | null>(null);
   // The full value lives only in this component's state: never in a query or mutation cache.
   const [value, setValue] = useState<string | null>(null);
+  // A safe message only (from the API error), never the value.
+  const [serverError, setServerError] = useState<string | null>(null);
   const trimmedLength = reason.trim().length;
 
+  // The latest onClose, so a parent re-render does not restart the auto-close timer.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
   useEffect(() => {
     if (value === null) return;
-    const t = setTimeout(onClose, VISIBLE_MS);
+    const t = setTimeout(() => onCloseRef.current(), VISIBLE_MS);
     return () => clearTimeout(t);
-  }, [value, onClose]);
+  }, [value]);
 
   async function submit() {
     const parsed = revealSchema.safeParse({ field, reason });
@@ -52,10 +59,11 @@ function RevealBody({
       return;
     }
     setReasonError(null);
+    setServerError(null);
     try {
       setValue(await reveal.mutateAsync(parsed.data));
-    } catch {
-      // Shown from reveal.error below.
+    } catch (error) {
+      setServerError(toApiError(error).message);
     } finally {
       // Drop the response from the mutation cache; the value is held in state only.
       reveal.reset();
@@ -88,7 +96,7 @@ function RevealBody({
         </p>
       ) : (
         <>
-          {reveal.error ? <FormAlert>{toApiError(reveal.error).message}</FormAlert> : null}
+          {serverError ? <FormAlert>{serverError}</FormAlert> : null}
           <div className="grid gap-1.5">
             <Label htmlFor="reveal-reason">Reason (at least 10 characters)</Label>
             <Textarea

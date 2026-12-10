@@ -82,6 +82,30 @@ describe('EmployeeDrawer', () => {
     expect(screen.queryByRole('button', { name: /reveal/i })).not.toBeInTheDocument();
   });
 
+  it('shows the error when a reveal is refused', async () => {
+    mockRecord();
+    server.use(
+      http.post(`/api/v1/employees/${ROW.id}/reveal`, () =>
+        HttpResponse.json(
+          { error: { code: 'FORBIDDEN', message: 'You do not have permission to do this' } },
+          { status: 403 },
+        ),
+      ),
+    );
+    await renderRecord('SUPER_ADMIN', 'gov-ids');
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('button', { name: 'Reveal SSS number' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reveal SSS number' });
+    await user.type(within(dialog).getByLabelText(/Reason/), 'Verifying a benefit claim');
+    await user.click(within(dialog).getByRole('button', { name: 'Reveal' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'You do not have permission to do this',
+    );
+    expect(screen.queryByText(FULL_SSS)).not.toBeInTheDocument();
+  });
+
   it('reveals a government ID only with a reason, and never caches it', async () => {
     const calls = mockRecord();
     const { queryClient } = await renderRecord('SUPER_ADMIN', 'gov-ids');
