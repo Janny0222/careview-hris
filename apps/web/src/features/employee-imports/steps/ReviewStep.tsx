@@ -13,7 +13,7 @@ import {
   type ImportBatch,
   type ImportRow,
 } from '../api';
-import { DownloadLink } from './DownloadLink';
+import { DownloadLink } from '@/components/app/DownloadLink';
 
 const FIELD_LABELS = new Map(EMPLOYEE_IMPORT_FIELDS.map((f) => [f.key, f.label]));
 

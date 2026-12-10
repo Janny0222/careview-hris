@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { routes } from '@/app/router';
 import { DOCUMENT, EMPLOYEE } from '@/features/employees/fixtures';
 import { makeMe } from '@/test/fixtures';
-import { renderRoutes } from '@/test/render';
+import { preloadPages, renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
+
+preloadPages(() => import('@/features/dashboard/EmployeeHome'));
 
 function renderHome() {
   return renderRoutes(routes, { me: makeMe(['EMPLOYEE']), initialEntries: ['/me'] });

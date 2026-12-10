@@ -4,9 +4,14 @@ import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '@/app/router';
 import { makeMe } from '@/test/fixtures';
-import { renderRoutes } from '@/test/render';
+import { preloadPages, renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
 import type { ImportBatch, ImportRow } from './api';
+
+preloadPages(
+  () => import('@/features/employee-imports/ImportWizardPage'),
+  () => import('@/features/employees/EmployeesPage'),
+);
 
 // Lets one test shorten the poll interval (and so the back-off) without slowing the others.
 const poll = vi.hoisted(() => ({ intervalMs: 1000 }));

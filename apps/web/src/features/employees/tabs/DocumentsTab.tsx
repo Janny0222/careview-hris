@@ -4,17 +4,18 @@ import { Archive, Download, Loader2 } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { EmptyState, FormAlert, InlineLoader } from '@/components/app/common';
+import { DownloadLink } from '@/components/app/DownloadLink';
 import { NativeSelect } from '@/components/app/fields';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { usePermission } from '@/features/auth/api';
-import { formatDate } from '@/lib/format';
+import { formatManilaDate } from '@/lib/format';
 import { toApiError } from '@/services/http';
 import {
-  documentDownloadUrl,
+  documentDownloadPath,
   useArchiveDocument,
   useDocuments,
   useUploadDocument,
@@ -62,15 +63,21 @@ export function ScanBadge({ status }: { status: ScanStatus }) {
   );
 }
 
-/** A download link for a CLEAN file; anything else gets a disabled button (never a link). */
-export function DownloadAction({ doc, href }: { doc: DocumentDto; href: string }) {
+/**
+ * A download link for a CLEAN file, through the API client (an expired session refreshes instead
+ * of saving the error JSON); anything else gets a disabled button (never a link).
+ */
+export function DownloadAction({ doc, path }: { doc: DocumentDto; path: string }) {
   if (doc.scanStatus === 'CLEAN') {
     return (
-      <Button asChild size="sm" variant="outline">
-        <a href={href} download aria-label={`Download ${doc.title}`}>
-          <Download aria-hidden="true" /> Download
-        </a>
-      </Button>
+      <DownloadLink
+        path={path}
+        fileName={doc.file.originalName}
+        aria-label={`Download ${doc.title}`}
+        className={buttonVariants({ size: 'sm', variant: 'outline' })}
+      >
+        Download
+      </DownloadLink>
     );
   }
   return (
@@ -272,12 +279,12 @@ export function DocumentsTab({ employeeId, archived }: { employeeId: string; arc
                 <p className="truncate font-medium">{doc.title}</p>
                 <p className="text-[13px] text-text-muted">
                   {CATEGORY_LABELS[doc.category]} · {formatSize(doc.file.sizeBytes)} · Added{' '}
-                  {formatDate(doc.createdAt.slice(0, 10))}
+                  {formatManilaDate(doc.createdAt)}
                   {doc.employeeVisible ? ' · Visible to employee' : ''}
                 </p>
               </div>
               <ScanBadge status={doc.scanStatus} />
-              <DownloadAction doc={doc} href={documentDownloadUrl(employeeId, doc.id)} />
+              <DownloadAction doc={doc} path={documentDownloadPath(employeeId, doc.id)} />
               {canManage ? (
                 <Button
                   size="icon"

@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { useJobProgress } from '@/hooks/useJobProgress';
 import { errorReportPath, useRefreshBatch, type ImportBatch } from '../api';
-import { DownloadLink } from './DownloadLink';
+import { DownloadLink } from '@/components/app/DownloadLink';
 
 function Count({ value, label }: { value: number; label: string }) {
   return (

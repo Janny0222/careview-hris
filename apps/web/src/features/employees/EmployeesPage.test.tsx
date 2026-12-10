@@ -5,9 +5,11 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { routes } from '@/app/router';
 import { makeMe } from '@/test/fixtures';
-import { renderRoutes } from '@/test/render';
+import { preloadPages, renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
 import { BRANCH, DEPARTMENT, EMP_TYPE, EMPLOYEE, POSITION, ROW } from './fixtures';
+
+preloadPages(() => import('@/features/employees/EmployeesPage'));
 
 function mockDirectory(total = 1) {
   const queries: URLSearchParams[] = [];

@@ -5,9 +5,11 @@ import { http, HttpResponse } from 'msw';
 import { describe, expect, it } from 'vitest';
 import { routes } from '@/app/router';
 import { makeMe } from '@/test/fixtures';
-import { renderRoutes } from '@/test/render';
+import { preloadPages, renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
 import type { OrgRecord } from './api';
+
+preloadPages(() => import('@/features/org/OrgPage'));
 
 const branch: OrgRecord = {
   id: '0190a0b0-0000-7000-8000-0000000000b1',

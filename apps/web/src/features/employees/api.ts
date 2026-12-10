@@ -221,9 +221,10 @@ export function useOwnDocuments() {
   });
 }
 
-export const documentDownloadUrl = (employeeId: string, docId: string) =>
-  `/api/v1/employees/${employeeId}/documents/${docId}/download`;
-export const ownDocumentDownloadUrl = (docId: string) => `/api/v1/me/documents/${docId}/download`;
+/** Download paths for DownloadLink (API paths without the `/api/v1` prefix). */
+export const documentDownloadPath = (employeeId: string, docId: string) =>
+  `/employees/${employeeId}/documents/${docId}/download`;
+export const ownDocumentDownloadPath = (docId: string) => `/me/documents/${docId}/download`;
 
 /** Any change to an employee refreshes the directory, the lookup by number and that record. */
 function useInvalidateEmployee() {

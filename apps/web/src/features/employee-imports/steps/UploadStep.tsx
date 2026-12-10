@@ -4,7 +4,7 @@ import { FormAlert } from '@/components/app/common';
 import { cn } from '@/lib/utils';
 import { toApiError } from '@/services/http';
 import { TEMPLATE_PATH, useUploadImport } from '../api';
-import { DownloadLink } from './DownloadLink';
+import { DownloadLink } from '@/components/app/DownloadLink';
 
 export function UploadStep({ onUploaded }: { onUploaded: (batchId: string) => void }) {
   const upload = useUploadImport();

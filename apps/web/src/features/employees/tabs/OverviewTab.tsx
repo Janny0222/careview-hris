@@ -1,4 +1,4 @@
-import { formatDate } from '@/lib/format';
+import { formatDate, formatManilaDate } from '@/lib/format';
 import type { EmployeeDto } from '../api';
 import { Detail, EmployeeStatusBadge, orNone } from '../shared';
 
@@ -40,9 +40,7 @@ export function OverviewTab({ employee: e }: { employee: EmployeeDto }) {
         </dl>
       </section>
       {e.archivedAt ? (
-        <p className="text-[13px] text-text-muted">
-          Archived on {formatDate(e.archivedAt.slice(0, 10))}.
-        </p>
+        <p className="text-[13px] text-text-muted">Archived on {formatManilaDate(e.archivedAt)}.</p>
       ) : null}
     </div>
   );

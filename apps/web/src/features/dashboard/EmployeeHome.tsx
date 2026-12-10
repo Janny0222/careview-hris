@@ -1,6 +1,6 @@
 import { CalendarDays, Clock, FileText, Wallet } from 'lucide-react';
 import { EmptyState, FormAlert, InlineLoader } from '@/components/app/common';
-import { ownDocumentDownloadUrl, useOwnDocuments, useOwnProfile } from '@/features/employees/api';
+import { ownDocumentDownloadPath, useOwnDocuments, useOwnProfile } from '@/features/employees/api';
 import { Detail, EmployeeStatusBadge } from '@/features/employees/shared';
 import { CATEGORY_LABELS, DownloadAction, ScanBadge } from '@/features/employees/tabs/DocumentsTab';
 import { formatDate, formatMoney } from '@/lib/format';
@@ -97,7 +97,7 @@ function MyDocuments() {
                 <p className="text-[13px] text-text-muted">{CATEGORY_LABELS[doc.category]}</p>
               </div>
               <ScanBadge status={doc.scanStatus} />
-              <DownloadAction doc={doc} href={ownDocumentDownloadUrl(doc.id)} />
+              <DownloadAction doc={doc} path={ownDocumentDownloadPath(doc.id)} />
             </li>
           ))}
         </ul>

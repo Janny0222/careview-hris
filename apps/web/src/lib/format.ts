@@ -16,6 +16,19 @@ export function formatDate(isoDate: string): string {
   return date.format(new Date(`${isoDate}T00:00:00Z`));
 }
 
+const manilaDate = new Intl.DateTimeFormat('en-PH', {
+  dateStyle: 'medium',
+  timeZone: 'Asia/Manila',
+});
+
+/**
+ * The Manila calendar date of an ISO timestamp (an instant), e.g. `2026-12-09T23:30:00Z` ->
+ * "Dec 10, 2026". Never `.slice(0, 10)` a timestamp: that is the UTC date, a day early before 8 AM Manila.
+ */
+export function formatManilaDate(iso: string): string {
+  return manilaDate.format(new Date(iso));
+}
+
 /** Today's date in Manila as `YYYY-MM-DD`. */
 export function todayManila(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(now);

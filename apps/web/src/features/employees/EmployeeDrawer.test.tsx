@@ -2,12 +2,14 @@ import { DEFAULT_ROLE_PERMISSIONS, type RoleCode } from '@careview/shared';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { routes } from '@/app/router';
 import { makeMe } from '@/test/fixtures';
-import { renderRoutes } from '@/test/render';
+import { preloadPages, renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
 import { DOCUMENT, EMPLOYEE, ROW } from './fixtures';
+
+preloadPages(() => import('@/features/employees/EmployeesPage'));
 
 const FULL_SSS = '0123456789';
 
@@ -166,6 +168,47 @@ describe('EmployeeDrawer', () => {
       'href',
       `/api/v1/employees/${ROW.id}/documents/${DOCUMENT.id}/download`,
     );
+  });
+
+  it('downloads a document through the API client, refreshing an expired session', async () => {
+    mockRecord();
+    let refreshed = false;
+    server.use(
+      http.get(`/api/v1/employees/${ROW.id}/documents`, () =>
+        HttpResponse.json({ data: [DOCUMENT] }),
+      ),
+      http.post('/api/v1/auth/refresh', () => {
+        refreshed = true;
+        return HttpResponse.json({ ok: true });
+      }),
+      http.get(`/api/v1/employees/${ROW.id}/documents/${DOCUMENT.id}/download`, () =>
+        refreshed
+          ? new HttpResponse('pdf-bytes', { headers: { 'Content-Type': 'application/pdf' } })
+          : HttpResponse.json(
+              { error: { code: 'UNAUTHENTICATED', message: 'Session expired' } },
+              { status: 401 },
+            ),
+      ),
+    );
+    const created: Blob[] = [];
+    URL.createObjectURL = (b: Blob | MediaSource) => {
+      created.push(b as Blob);
+      return 'blob:test';
+    };
+    URL.revokeObjectURL = () => undefined;
+    // jsdom cannot navigate to the blob URL the hidden anchor points at.
+    const save = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    await renderRecord('SUPER_ADMIN', 'documents');
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('link', { name: 'Download Employment contract' }));
+    await waitFor(() => expect(created).toHaveLength(1));
+    expect(save).toHaveBeenCalledOnce();
+    save.mockRestore();
+    expect(refreshed).toBe(true);
+    // The file, not the 401 error JSON, was saved.
+    expect(await created[0]!.text()).toBe('pdf-bytes');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
   it('says plainly when a status change starts before the latest one', async () => {
