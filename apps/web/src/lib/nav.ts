@@ -117,6 +117,11 @@ const CRUMBS: Record<string, string[]> = {
 export function breadcrumbsFor(pathname: string): string[] {
   const normalised = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
   // An open employee record (/employees/0007) sits under the directory.
-  const key = /^\/employees\/(?!import$)[^/]+$/.test(normalised) ? '/employees' : normalised;
+  // A batch being resumed (/employees/import/<id>) sits under the import page.
+  const key = /^\/employees\/import\/[^/]+$/.test(normalised)
+    ? '/employees/import'
+    : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
+      ? '/employees'
+      : normalised;
   return CRUMBS[key] ?? [];
 }

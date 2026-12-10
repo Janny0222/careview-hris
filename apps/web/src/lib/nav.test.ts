@@ -56,6 +56,10 @@ describe('breadcrumbsFor', () => {
       'Positions',
     ]);
     expect(breadcrumbsFor('/employees')).toEqual(['People', 'Employees']);
+    expect(breadcrumbsFor('/employees/import/0190a0b0-0000-7000-8000-000000000009')).toEqual([
+      'People',
+      'Import employees',
+    ]);
   });
 });
 

@@ -40,6 +40,10 @@ const CompanySettingsPage = lazyPage(
 );
 const OrgPage = lazyPage(() => import('@/features/org/OrgPage'), 'OrgPage');
 const EmployeesPage = lazyPage(() => import('@/features/employees/EmployeesPage'), 'EmployeesPage');
+const ImportWizardPage = lazyPage(
+  () => import('@/features/employee-imports/ImportWizardPage'),
+  'ImportWizardPage',
+);
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -121,6 +125,15 @@ const pages: RouteObject[] = [
             path: '/hr/org/:kind',
             element: (
               <RequirePermission permission="org:read">{inShell(<OrgPage />)}</RequirePermission>
+            ),
+          },
+          {
+            // Ranks above /employees/:employeeNo, so "import" is never read as an employee number.
+            path: '/employees/import/:batchId?',
+            element: (
+              <RequirePermission permission="employee:import">
+                {inShell(<ImportWizardPage />)}
+              </RequirePermission>
             ),
           },
           {

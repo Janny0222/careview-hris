@@ -1,7 +1,7 @@
 import { EMPLOYEE_STATUSES, type EmployeeStatus } from '@careview/shared';
-import { Plus } from 'lucide-react';
+import { Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useNavigate, useParams } from 'react-router';
 import { EmptyState, FormAlert, InlineLoader, PageHeader } from '@/components/app/common';
 import { NativeSelect } from '@/components/app/fields';
 import { Button } from '@/components/ui/button';
@@ -36,6 +36,7 @@ export function EmployeesPage() {
   const { employeeNo } = useParams();
   const navigate = useNavigate();
   const canCreate = usePermission('employee:create');
+  const canImport = usePermission('employee:import');
   // Opening a record needs employee:read:all; the directory alone is read-only.
   const canOpen = usePermission('employee:read:all');
 
@@ -79,11 +80,20 @@ export function EmployeesPage() {
         title="Employees"
         description="Everyone on the payroll, with their current branch, position and status."
         actions={
-          canCreate ? (
-            <Button onClick={() => setCreating(true)}>
-              <Plus aria-hidden="true" /> Add employee
-            </Button>
-          ) : null
+          <>
+            {canImport ? (
+              <Button asChild variant="outline">
+                <Link to="/employees/import">
+                  <Upload aria-hidden="true" /> Import
+                </Link>
+              </Button>
+            ) : null}
+            {canCreate ? (
+              <Button onClick={() => setCreating(true)}>
+                <Plus aria-hidden="true" /> Add employee
+              </Button>
+            ) : null}
+          </>
         }
       />
 
