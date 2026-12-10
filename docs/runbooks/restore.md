@@ -30,13 +30,16 @@ BACKUP_AGE_RECIPIENT=age1... BACKUP_DIR=/srv/careview-backups infrastructure/bac
 
 - `pg_dump -Fc` of `careview` runs inside the postgres container (`docker compose exec -T`)
   and is piped through `age -r` into `$BACKUP_DIR/careview-YYYYmmdd-HHMM.dump.age`
-  (written as `.partial`, renamed when complete).
+  (written as `.partial`).
 - Then the private file store (`FILE_STORAGE_DIR` of the `api` container, the `files` volume:
   201 documents, import uploads and import error reports) is listed, counted and archived with
   `tar` inside the container, and piped through `age -r` into
   `$BACKUP_DIR/careview-files-YYYYmmdd-HHMM.tar.age` (same timestamp as the dump). It runs
   *after* the dump, so every blob a dumped `files` row points at is in the archive. The
-  documents hold employee PII; the archive is only ever written encrypted.
+  documents hold employee PII; the archive is only ever written encrypted. An empty store
+  (a fresh install with no uploads) gives a valid empty archive and `files_count=0`.
+- Only when both parts are complete are they renamed from `.partial` to their final names and
+  the `backup.log` line written. A failed run leaves no dump, no archive and no log line.
 - Appends to `$BACKUP_DIR/backup.log`: file, size, audit row count, the audit chain head hash
   (read *before* the dump, so it must be inside it), the files archive name, its file count
   (`files_count`) and size, and the duration.
@@ -60,8 +63,10 @@ the dump, prints exact row counts for every `public`/`audit` table, checks that
 with at least the recorded row count. It then decrypts the matching
 `careview-files-YYYYmmdd-HHMM.tar.age`, checks that it lists exactly the `files_count` recorded
 in `backup.log`, and that it holds the blob of every restored `files` row except `INFECTED` ones
-(their blobs are deleted after the scan). A missing archive fails the test unless the
-`backup.log` line predates file archives. Last it runs `node dist/audit-verify.js` from the API image
+(their blobs are deleted after the scan). A dump with no `backup.log` line, a line without
+`files_count`, or a missing archive fails the test before any container starts; such a backup
+is incomplete. For a backup taken before file archives existed, set `RESTORE_TEST_LEGACY=1`:
+those checks are then skipped with a warning. Last it runs `node dist/audit-verify.js` from the API image
 (`API_IMAGE`, default `careview-api:local`) as `careview_app`. Any failure exits non-zero.
 The scratch container and network are always removed.
 

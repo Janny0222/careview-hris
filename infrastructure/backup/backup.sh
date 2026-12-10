@@ -38,21 +38,28 @@ audit_head="$(compose_psql "SELECT coalesce((SELECT hash FROM audit.audit_logs O
 log "dumping $DB_NAME -> $out"
 compose exec -T postgres pg_dump -U "$DB_SUPERUSER" -d "$DB_NAME" -Fc |
   age_encrypt "$BACKUP_AGE_RECIPIENT" >"$out.partial"
-mv "$out.partial" "$out"
-size="$(wc -c <"$out" | tr -d ' ')"
+size="$(wc -c <"$out.partial" | tr -d ' ')"
 [ "$size" -gt 0 ] || die "empty backup $out"
 
 # The file list is fixed (and counted) first, then exactly those files are archived. Blob names
-# are generated storage keys (prefix/yyyy/mm/uuid), so one name per line is safe.
+# are generated storage keys (prefix/yyyy/mm/uuid), so one name per line is safe. busybox tar
+# refuses an empty list ("empty archive"), so an empty store is written as a valid empty tar
+# (end-of-archive zero blocks only), which `tar -t` lists as nothing.
 list=/tmp/careview-backup-files.list
 log "archiving FILE_STORAGE_DIR of the api container -> $files_out"
 files_count="$(compose exec -T api sh -c \
   'cd "$FILE_STORAGE_DIR" && find . -type f >'"$list"' && wc -l <'"$list" | tr -d ' \r')"
+[[ "$files_count" =~ ^[0-9]+$ ]] || die "could not count the files in FILE_STORAGE_DIR"
 compose exec -T api sh -c \
-  'cd "$FILE_STORAGE_DIR" && tar -cf - -T '"$list"'; rc=$?; rm -f '"$list"'; exit $rc' |
+  'cd "$FILE_STORAGE_DIR" && if [ -s '"$list"' ]; then tar -cf - -T '"$list"'; else head -c 10240 /dev/zero; fi; rc=$?; rm -f '"$list"'; exit $rc' |
   age_encrypt "$BACKUP_AGE_RECIPIENT" >"$files_out.partial"
-mv "$files_out.partial" "$files_out"
-files_size="$(wc -c <"$files_out" | tr -d ' ')"
+files_size="$(wc -c <"$files_out.partial" | tr -d ' ')"
+[ "$files_size" -gt 0 ] || die "empty files archive $files_out"
+
+# Both parts are complete: only now do they take their final names (each mv is an atomic rename
+# within $BACKUP_DIR), so a failed run leaves neither a dump nor an archive behind.
+mv "$out.partial" "$out"
+mv "$files_out.partial" "$files_out" || { rm -f -- "$out"; die "could not move $files_out into place"; }
 
 elapsed=$((SECONDS - start))
 printf '%s %s size=%s audit_count=%s audit_head=%s files=%s files_count=%s files_size=%s seconds=%s\n' \

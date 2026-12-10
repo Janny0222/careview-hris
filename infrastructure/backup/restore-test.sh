@@ -7,6 +7,9 @@
 #
 #   BACKUP_DIR=/srv/careview-backups BACKUP_AGE_IDENTITY=/secure/careview-backup.key \
 #     infrastructure/backup/restore-test.sh [path/to/careview-YYYYmmdd-HHMM.dump.age]
+#
+# The dump must have its backup.log line (with files_count) and its careview-files-* archive.
+# RESTORE_TEST_LEGACY=1 accepts a backup taken before file archives and skips those checks.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
@@ -18,6 +21,21 @@ PG_IMAGE="${PG_IMAGE:-postgres:18}"
 file="${1:-$(latest_backup "$BACKUP_DIR")}"
 [ -r "$file" ] || die "cannot read $file"
 name="$(basename "$file")"
+
+# backup.sh writes the log line only after the dump and the files archive are both in place, so
+# a dump without one (or without files_count) is incomplete. RESTORE_TEST_LEGACY=1 allows a
+# backup taken before file archives existed; the missing checks are then skipped with a warning.
+entry="$(grep -F " $name " "$(dirname "$file")/backup.log" 2>/dev/null | tail -n 1 || true)"
+want_files="$(sed -n 's/.* files_count=\([0-9]*\).*/\1/p' <<<"$entry")"
+files_archive="$(dirname "$file")/${name/careview-/careview-files-}"
+files_archive="${files_archive%.dump.age}.tar.age"
+if [ "${RESTORE_TEST_LEGACY:-0}" != 1 ]; then
+  [ -n "$entry" ] ||
+    die "no backup.log entry for $name: the backup is incomplete (RESTORE_TEST_LEGACY=1 only for pre-archive backups)"
+  [ -n "$want_files" ] ||
+    die "backup.log entry for $name has no files_count (RESTORE_TEST_LEGACY=1 only for pre-archive backups)"
+  [ -r "$files_archive" ] || die "no files archive $(basename "$files_archive") next to $name"
+fi
 start=$SECONDS
 
 scratch="careview-restore-test-$(random_hex 4)"
@@ -64,8 +82,7 @@ migrations="$(q 'SELECT count(*) FROM schema_migrations')"
 [ "$migrations" -gt 0 ] || die "no schema_migrations rows in the restore"
 audit_count="$(q 'SELECT count(*) FROM audit.audit_logs')"
 
-# Compare with what backup.sh recorded for this file, when available.
-entry="$(grep -F " $name " "$(dirname "$file")/backup.log" 2>/dev/null | tail -n 1 || true)"
+# Compare with what backup.sh recorded for this file ($entry is read before the restore).
 if [ -n "$entry" ]; then
   want_count="$(sed -n 's/.* audit_count=\([0-9]*\).*/\1/p' <<<"$entry")"
   want_head="$(sed -n 's/.* audit_head=\([0-9a-z]*\).*/\1/p' <<<"$entry")"
@@ -76,34 +93,27 @@ if [ -n "$entry" ]; then
   fi
   log "backup.log check ok (audit rows $audit_count >= $want_count, recorded head present)"
 else
-  log "warning: no backup.log entry for $name; skipping the audit head check"
+  log "warning: RESTORE_TEST_LEGACY=1 and no backup.log entry for $name; audit head check skipped"
 fi
 
 # The file store archive taken with this dump (same timestamp): it must decrypt, list exactly the
 # file count backup.sh recorded, and hold the blob of every restored file row that still has one
 # (an INFECTED file's blob is deleted after its scan).
-files_archive="$(dirname "$file")/${name/careview-/careview-files-}"
-files_archive="${files_archive%.dump.age}.tar.age"
-if [ -r "$files_archive" ]; then
+if [ -n "$want_files" ]; then
+  [ -r "$files_archive" ] || die "no files archive $(basename "$files_archive") next to $name"
   log "listing $(basename "$files_archive")"
   listing="$(age_decrypt "$BACKUP_AGE_IDENTITY" <"$files_archive" | tar -tf - | tr -d '\r' |
     sed -e 's#^\./##' -e '/\/$/d')"
   archived="$(printf '%s' "$listing" | awk 'NF' | wc -l | tr -d ' ')"
-  if [ -n "$entry" ]; then
-    want_files="$(sed -n 's/.* files_count=\([0-9]*\).*/\1/p' <<<"$entry")"
-    [ -n "$want_files" ] || die "backup.log entry for $name has no files_count"
-    [ "$archived" = "$want_files" ] ||
-      die "files archive lists $archived files, backup.log recorded $want_files"
-  fi
+  [ "$archived" = "$want_files" ] ||
+    die "files archive lists $archived files, backup.log recorded $want_files"
   missing="$(comm -23 \
     <(q "SELECT storage_key FROM files WHERE scan_status <> 'INFECTED' ORDER BY 1" | LC_ALL=C sort) \
     <(printf '%s\n' "$listing" | awk 'NF' | LC_ALL=C sort))"
   [ -z "$missing" ] || die "files archive lacks $(wc -l <<<"$missing" | tr -d ' ') blob(s) of restored file rows"
   log "files archive ok ($archived files, every restored file row has its blob)"
-elif grep -q ' files_count=' <<<"$entry"; then
-  die "no files archive $(basename "$files_archive") next to $name"
 else
-  log "warning: $name predates file archives (no files_count in backup.log); skipping the files check"
+  log "warning: RESTORE_TEST_LEGACY=1 and no files_count recorded for $name; files check skipped"
 fi
 
 log "audit:verify (as careview_app, from $API_IMAGE)"
