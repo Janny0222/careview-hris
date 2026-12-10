@@ -135,6 +135,8 @@ export function MapStep({ batch }: { batch: ImportBatch }) {
   const apiError = setMapping.error ?? saveProfile.error ?? validate.error;
   const error = apiError ? toApiError(apiError) : null;
   const fieldError = error ? fieldErrorOf(error.details) : null;
+  // Shown at its select when some column still holds that field; otherwise in the alert.
+  const fieldShown = !!fieldError && headers.some((_, i) => columns[i] === fieldError.field);
 
   return (
     <section aria-labelledby="map-heading" className="grid gap-5">
@@ -148,7 +150,7 @@ export function MapStep({ batch }: { batch: ImportBatch }) {
         </p>
       </div>
 
-      {error && !fieldError ? <FormAlert>{error.message}</FormAlert> : null}
+      {error && !fieldShown ? <FormAlert>{error.message}</FormAlert> : null}
 
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full text-sm">

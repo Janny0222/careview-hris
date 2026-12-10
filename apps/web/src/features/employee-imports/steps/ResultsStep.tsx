@@ -62,6 +62,25 @@ export function ResultsStep({
     );
   }
 
+  if (job.error && batch.status !== 'COMPLETED') {
+    return (
+      <section aria-labelledby="results-heading" className="grid max-w-xl gap-3">
+        <h2 id="results-heading" className="text-lg font-semibold">
+          Importing {batch.originalName}
+        </h2>
+        <FormAlert>
+          Cannot read the progress of the import. It may still be running; try again, or check the
+          employee directory.
+        </FormAlert>
+        <div>
+          <Button type="button" variant="outline" onClick={job.retry}>
+            Retry
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
   if (batch.status !== 'COMPLETED' || !committed) {
     return (
       <section aria-labelledby="results-heading" className="grid max-w-xl gap-3">

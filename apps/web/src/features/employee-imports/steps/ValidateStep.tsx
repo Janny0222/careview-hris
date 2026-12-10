@@ -48,7 +48,14 @@ export function ValidateStep({ batch }: { batch: ImportBatch }) {
         <p>{job.message ?? label}</p>
         <Progress value={job.progress} aria-label="Validation progress" className="h-2" />
       </div>
-      {job.error ? <FormAlert>Cannot read the job status. Trying again.</FormAlert> : null}
+      {job.error ? (
+        <div className="grid justify-items-start gap-2">
+          <FormAlert>Cannot read the validation progress.</FormAlert>
+          <Button type="button" variant="outline" onClick={job.retry}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

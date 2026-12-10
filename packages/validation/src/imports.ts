@@ -22,8 +22,19 @@ export const columnMappingSchema = z
     path: ['employeeNo'],
   })
   // One column feeding two fields would stage the same value twice (e.g. one number as SSS and TIN).
-  .refine((m) => new Set(Object.values(m)).size === Object.keys(m).length, {
-    message: 'Each column can be mapped to one field only',
+  // The issue's path is the later field of the pair, so a client can show it at that field.
+  .superRefine((m, ctx) => {
+    const seen = new Set<number>();
+    for (const [field, column] of Object.entries(m)) {
+      if (seen.has(column)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Each column can be mapped to one field only',
+          path: [field],
+        });
+      }
+      seen.add(column);
+    }
   });
 export type ColumnMapping = z.infer<typeof columnMappingSchema>;
 

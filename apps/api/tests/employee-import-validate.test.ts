@@ -581,6 +581,10 @@ describe('employee import: one field per column', () => {
     });
     expect(put.status).toBe(400);
     expect(JSON.stringify(put.body.error.details)).toContain('one field only');
+    // The issue names one of the two fields, so a client can show it at that field.
+    const [issue] = put.body.error.details as { path: string[]; message: string }[];
+    expect(issue!.path[0]).toBe('mapping');
+    expect(['sss', 'tin']).toContain(issue!.path[1]);
 
     const created = await call(app, hr, 'POST', '/api/v1/import-mapping-profiles', {
       name: 'One per column',

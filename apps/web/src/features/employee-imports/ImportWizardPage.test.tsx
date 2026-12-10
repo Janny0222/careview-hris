@@ -1,12 +1,27 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '@/app/router';
 import { makeMe } from '@/test/fixtures';
 import { renderRoutes } from '@/test/render';
 import { server } from '@/test/server';
 import type { ImportBatch, ImportRow } from './api';
+
+// Lets one test shorten the poll interval (and so the back-off) without slowing the others.
+const poll = vi.hoisted(() => ({ intervalMs: 1000 }));
+vi.mock('@/hooks/useJobProgress', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useJobProgress')>();
+  return {
+    ...actual,
+    useJobProgress: (id: string | null) =>
+      actual.useJobProgress(id, { intervalMs: poll.intervalMs }),
+  };
+});
+
+afterEach(() => {
+  poll.intervalMs = 1000;
+});
 
 const BATCH_ID = '0190a0b0-0000-7000-8000-0000000000b1';
 const VALIDATE_JOB = '0190a0b0-0000-7000-8000-0000000000c1';
@@ -203,15 +218,22 @@ describe('ImportWizardPage', () => {
     expect(screen.getByRole('button', { name: 'Validate file' })).toBeDisabled();
   });
 
-  it('shows the API rejection of a mapping', async () => {
+  it('shows the API rejection of a mapping at the field it names', async () => {
     mockImportApi(makeBatch());
+    // The real envelope: a generic message, with the detail and its path in `details`.
     server.use(
       http.put(`/api/v1/employee-imports/${BATCH_ID}/mapping`, () =>
         HttpResponse.json(
           {
             error: {
               code: 'VALIDATION_FAILED',
-              message: 'Each column can be mapped to one field only',
+              message: 'Invalid request',
+              details: [
+                {
+                  path: ['mapping', 'lastName'],
+                  message: 'Each column can be mapped to one field only',
+                },
+              ],
             },
           },
           { status: 400 },
@@ -223,9 +245,31 @@ describe('ImportWizardPage', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Validate file' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Each column can be mapped to one field only',
+    const select = await screen.findByLabelText('Last Name');
+    const message = await screen.findByText('Each column can be mapped to one field only');
+    expect(select).toBeInvalid();
+    expect(select).toHaveAccessibleDescription('Each column can be mapped to one field only');
+    expect(message).toHaveAttribute('role', 'alert');
+    // Not duplicated in a page-level alert, and not the generic message.
+    expect(screen.queryByText('Invalid request')).not.toBeInTheDocument();
+  });
+
+  it('shows an unplaced API rejection in the page alert', async () => {
+    mockImportApi(makeBatch());
+    server.use(
+      http.put(`/api/v1/employee-imports/${BATCH_ID}/mapping`, () =>
+        HttpResponse.json(
+          { error: { code: 'VALIDATION_FAILED', message: 'Invalid request' } },
+          { status: 400 },
+        ),
+      ),
     );
+    renderWizard(`/employees/import/${BATCH_ID}`);
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole('button', { name: 'Validate file' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid request');
   });
 
   it('saves a profile with the name and the batch', async () => {
@@ -380,6 +424,32 @@ describe('ImportWizardPage', () => {
     await user.click(screen.getByRole('link', { name: /Download error report/ }));
     await waitFor(() => expect(created).toHaveLength(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows an error with Retry when the commit job cannot be read', async () => {
+    poll.intervalMs = 10;
+    mockImportApi(makeBatch({ status: 'CONFIRMED', stats: STATS, commitJobId: COMMIT_JOB }));
+    let polls = 0;
+    server.use(
+      http.get(`/api/v1/jobs/${COMMIT_JOB}`, () => {
+        polls += 1;
+        return HttpResponse.json(
+          { error: { code: 'NOT_FOUND', message: 'Job not found' } },
+          { status: 404 },
+        );
+      }),
+    );
+    renderWizard(`/employees/import/${BATCH_ID}`);
+
+    expect(
+      await screen.findByText(/Cannot read the progress of the import/, undefined, {
+        timeout: 5000,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
+    expect(screen.queryByText('Waiting to start…')).not.toBeInTheDocument();
+    const seen = polls;
+    expect(seen).toBe(5);
   });
 
   it('shows a failed commit job message and goes back to the review', async () => {
