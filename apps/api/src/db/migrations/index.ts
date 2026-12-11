@@ -15,6 +15,8 @@ import * as m0013 from './0013-employees.ts';
 import * as m0014 from './0014-employee-fk-indexes.ts';
 import * as m0015 from './0015-files-documents.ts';
 import * as m0016 from './0016-employee-imports.ts';
+import * as m0017 from './0017-phase4-permissions.ts';
+import * as m0018 from './0018-payroll-periods.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -46,4 +48,6 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0014, name: '0014-employee-fk-indexes.ts' },
   { ...m0015, name: '0015-files-documents.ts' },
   { ...m0016, name: '0016-employee-imports.ts' },
+  { ...m0017, name: '0017-phase4-permissions.ts' },
+  { ...m0018, name: '0018-payroll-periods.ts' },
 ];

@@ -22,6 +22,8 @@ export const ERROR_CODES = [
   'FILE_NOT_AVAILABLE',
   'EFFECTIVE_DATE_CONFLICT',
   'CONCURRENT_UPDATE',
+  'PERIOD_LOCKED',
+  'PERIOD_OVERLAP',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

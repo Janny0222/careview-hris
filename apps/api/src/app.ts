@@ -24,6 +24,7 @@ import { createAuthenticate } from './middleware/authenticate.ts';
 import { auditRoutes } from './modules/audit/index.ts';
 import { companyRoutes, settingsRoutes, settingsService } from './modules/settings/index.ts';
 import { organizationRoutes, organizationService } from './modules/organization/index.ts';
+import { periodsRoutes, periodsService } from './modules/payroll-periods/index.ts';
 import { employeesRoutes, employeesService, selfRoutes } from './modules/employees/index.ts';
 import { createDocumentsService, documentsRoutes } from './modules/documents/index.ts';
 import {
@@ -105,6 +106,7 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/company', (r) => companyRoutes(r, settingsService));
   routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
   routes.mount('/api/v1/org', (r) => organizationRoutes(r, organizationService));
+  routes.mount('/api/v1/payroll-periods', (r) => periodsRoutes(r, periodsService));
   routes.mount('/api/v1/employees', (r) => employeesRoutes(r, employeesService, rbacService));
   const storage = deps.storage ?? defaultStorage;
   const documentsService = createDocumentsService({ storage });

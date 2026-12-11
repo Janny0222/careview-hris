@@ -5,3 +5,6 @@ export * from './audit.ts';
 export * from './auth.ts';
 export * from './employees.ts';
 export * from './imports.ts';
+export * from './attendance.ts';
+export * from './dtr-imports.ts';
+export * from './payroll-periods.ts';

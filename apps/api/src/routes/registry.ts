@@ -23,6 +23,9 @@ import {
   statusChangeSchema,
   updateEmployeeSchema,
   auditListQuerySchema,
+  createPeriodSchema,
+  listPeriodsQuerySchema,
+  updatePeriodSchema,
   listOrgQuerySchema,
   orgCreateDocsSchema,
   orgKindSchema,
@@ -317,6 +320,42 @@ export const routeRegistry: readonly RouteSpec[] = [
       summary: 'Archive an organization record; its code can then be reused',
       params: orgRecordParams,
       body: archiveOrgSchema,
+    },
+  },
+
+  // Payroll periods (Phase 4, minimal). A date inside an APPROVED period is locked for attendance
+  // writes (409 PERIOD_LOCKED). Periods never overlap (409 PERIOD_OVERLAP).
+  {
+    method: 'GET',
+    path: '/api/v1/payroll-periods',
+    permission: 'payroll_period:read',
+    docs: {
+      summary: 'List payroll periods overlapping an optional date range',
+      query: listPeriodsQuerySchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/payroll-periods',
+    permission: 'payroll_period:manage',
+    docs: {
+      summary: 'Create a payroll period',
+      description:
+        '409 PERIOD_OVERLAP when the dates overlap another period; 409 CONFLICT when the code is in use.',
+      body: createPeriodSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/payroll-periods/:id',
+    permission: 'payroll_period:manage',
+    docs: {
+      summary: 'Update a payroll period (optimistic version check)',
+      description:
+        '409 PERIOD_LOCKED when the period attendance is APPROVED; 409 PERIOD_OVERLAP; 409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: updatePeriodSchema,
     },
   },
 
