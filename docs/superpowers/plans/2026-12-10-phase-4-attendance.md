@@ -77,30 +77,37 @@ Metric rules (the engine must implement exactly these):
 - `ot_candidate_min` = last OUT − shift end, if ≥ min OT block (else 0) and the schedule is OT-eligible; flag `OT_UNAPPROVED` when > 0 and approved OT is 0.
 - **ND** = overlap of worked intervals (pairs minus the assumed unpaid break window when the break is unlogged) with the ND window; split into `nd_min` (before shift end) and `nd_ot_min` (after shift end).
 - **Rest day or unscheduled worked day:** no late/undertime; `regular_min` = min(worked, normal day), `ot_candidate_min` = the rest (≥ min OT block), no break deduction.
-- **Flexible:** late measured from `flex_core_start`; undertime = expected − worked when worked < expected (plus any early leave before `flex_core_end`).
+- **Flexible:** late measured from `flex_core_start`; undertime = expected − worked when worked < expected (plus any early leave before `flex_core_end`). The day's `start_time`/`end_time` are the outer band (used only for the attribution window); the assumed unpaid break is centred on the midpoint of the flex core; "shift end" for the OT/ND split = first IN + expected + unpaid break; `regular_min` = expected − late − undertime.
+- **Declared break (Format B):** when `declaredBreakMinutes` is present it replaces gap-derived `break_min`; worked = pair time − max(declared, scheduled unpaid break); overbreak = max(0, declared − scheduled).
+- **Holidays:** a `REGULAR`, `SPECIAL_NON_WORKING`, `LOCAL` or `COMPANY` holiday on a scheduled workday with no logs → flag `HOLIDAY`, status OK, no `NO_LOGS`. `SPECIAL_WORKING` behaves as an ordinary day (flag `HOLIDAY` still set when listed, but `NO_LOGS` applies).
+- **Stray logs** (outside every window) are passed to `processDay` as `strayLogs`; any stray log → flag `STRAY_LOG`, status `PENDING_REVIEW`, minutes still computed from the complete pairs.
+- **Flags are an exact set.** `OK`/`PENDING_REVIEW` are statuses, not flags. `PRESENT` is set on every day with at least one complete pair and no pairing problem. When pairing fails, `INFERRED_TYPES` is not set. A resolution keeps the computed flags and adds its own (`ABSENT`, `EXCUSED`, `ACCEPTED`, `OT_ACCEPTED`) and sets status OK.
+- **Overnight `break_start`:** on a crossing shift, a `break_start` earlier than `start_time` is on D+1.
 
 | # | Case | Logs | Expected |
 |---|---|---|---|
-| G1 | Normal day | IN 07:58, OUT 17:05 | worked 487, regular 480, late 0, undertime 0, ot 0, nd 0, flags `PRESENT`, OK |
-| G2 | Duplicate scans | IN 07:58:00, IN 07:58:40, OUT 17:00:00, OUT 17:00:30 | 2 logs ignored `DUPLICATE_SCAN` (keep first of each burst); worked 482, regular 480, OK |
-| G3 | Late + undertime | IN 08:15, OUT 16:30 | late 15, undertime 30, worked 435, regular 435, flags `LATE`,`UNDERTIME`, OK |
-| G4 | Missing OUT | IN 07:55 | flags `INCOMPLETE`, `PENDING_REVIEW`; all minutes 0 |
-| G5 | Multiple breaks | IN 08:00, OUT 12:00, IN 12:45, OUT 15:00, IN 15:15, OUT 17:00 | break 60, worked 480, regular 480, OK |
-| G6 | Overbreak | IN 08:00, OUT 12:00, IN 13:30, OUT 17:00 | break 90, undertime 30, worked 450, regular 450, flags `OVERBREAK`,`UNDERTIME` |
-| G7 | Overnight shift (22:00–07:00 +1, break_start 02:00) | IN 21:55, OUT 07:02 (+1) | attributed to D; worked 487, regular 480, nd 420 (480 window − 60 break), OK |
-| G8 | Rest day worked (D is a rest day) | IN 09:00, OUT 15:00 | worked 360, regular 360, ot 0, flags `REST_DAY`,`REST_DAY_WORKED`, OK |
-| G9 | Rest day, no logs | — | flags `REST_DAY`, OK, all 0 |
-| G10 | Regular holiday, not worked | — | flags `HOLIDAY`, holiday_ids [h], OK, all 0 |
-| G11 | Regular holiday, worked | IN 08:00, OUT 17:00 | as a normal day (worked 480, regular 480) + flag `HOLIDAY` |
-| G12 | Untyped logs | 07:59, 17:02 (no type) | inferred IN/OUT, worked 483, regular 480, flags `INFERRED_TYPES`, OK |
-| G13 | Untyped odd count | 07:59, 12:01, 17:02 | `INCOMPLETE`, `PENDING_REVIEW` |
-| G14 | No logs, workday | — | flags `NO_LOGS`, `PENDING_REVIEW` (never `ABSENT`) |
-| G15 | OUT before IN | OUT 07:58, IN 17:03 | `SEQUENCE_ERROR`, `PENDING_REVIEW` |
-| G16 | Unapproved OT | IN 08:00, OUT 19:00 | worked 600, regular 480, ot_candidate 120, flags `OT_UNAPPROVED`, OK |
-| G17 | OT into ND | IN 08:00, OUT 23:00 | ot_candidate 360, nd 0, nd_ot 60 |
-| G18 | Stray log | IN 08:00, OUT 17:00 plus a log at 02:00 (D) | the 02:00 log is outside every window (tolerance 240 from 08:00 = 04:00): ignored `OUTSIDE_WINDOW`, flag `STRAY_LOG`, `PENDING_REVIEW` |
-| G19 | Resolution `MARK_ABSENT` on G14 | — | flags `ABSENT`, status `OK`; resolution id recorded in `computed_from` |
-| G20 | Resolution `ACCEPT_AS_IS` on G4 | IN 07:55 | status `OK`, flags `INCOMPLETE`,`ACCEPTED`, minutes 0 |
+| G1 | Normal day | IN 07:58, OUT 17:05 | worked 487, regular 480, late 0, undertime 0, ot 0, nd 0, flags {`PRESENT`}, OK |
+| G2 | Duplicate scans | IN 07:58:00, IN 07:58:40, OUT 17:00:00, OUT 17:00:30 | 2 logs ignored `DUPLICATE_SCAN` (keep first of each burst); worked 482, regular 480, flags {`PRESENT`}, OK |
+| G3 | Late + undertime | IN 08:15, OUT 16:30 | late 15, undertime 30, worked 435, regular 435, flags {`PRESENT`,`LATE`,`UNDERTIME`}, OK |
+| G4 | Missing OUT | IN 07:55 | flags {`INCOMPLETE`}, `PENDING_REVIEW`; all minutes 0 |
+| G5 | Multiple breaks | IN 08:00, OUT 12:00, IN 12:45, OUT 15:00, IN 15:15, OUT 17:00 | break 60, worked 480, regular 480, flags {`PRESENT`}, OK |
+| G6 | Overbreak | IN 08:00, OUT 12:00, IN 13:30, OUT 17:00 | break 90, undertime 30, worked 450, regular 450, flags {`PRESENT`,`OVERBREAK`,`UNDERTIME`}, OK |
+| G7 | Overnight shift (22:00–07:00 +1, break_start 02:00) | IN 21:55, OUT 07:02 (+1) | attributed to D; worked 487, regular 480, nd 420 (480 window − 60 break), nd_ot 0, flags {`PRESENT`}, OK |
+| G8 | Rest day worked (D is a rest day) | IN 09:00, OUT 15:00 | worked 360, regular 360, ot 0, flags {`PRESENT`,`REST_DAY`,`REST_DAY_WORKED`}, OK |
+| G9 | Rest day, no logs | — | flags {`REST_DAY`}, OK, all 0 |
+| G10 | Regular holiday, not worked | — | flags {`HOLIDAY`}, holiday_ids [h], OK, all 0 |
+| G11 | Regular holiday, worked | IN 08:00, OUT 17:00 | worked 480, regular 480, flags {`PRESENT`,`HOLIDAY`}, OK |
+| G12 | Untyped logs | 07:59, 17:02 (no type) | inferred IN/OUT, worked 483, regular 480, flags {`PRESENT`,`INFERRED_TYPES`}, OK |
+| G13 | Untyped odd count | 07:59, 12:01, 17:02 | flags {`INCOMPLETE`}, `PENDING_REVIEW`, minutes 0 |
+| G14 | No logs, workday | — | flags {`NO_LOGS`}, `PENDING_REVIEW` (never `ABSENT`) |
+| G15 | OUT before IN | OUT 07:58, IN 17:03 | flags {`SEQUENCE_ERROR`}, `PENDING_REVIEW`, minutes 0 |
+| G16 | Unapproved OT | IN 08:00, OUT 19:00 | worked 600, regular 480, ot_candidate 120, flags {`PRESENT`,`OT_UNAPPROVED`}, OK |
+| G17 | OT into ND | IN 08:00, OUT 23:00 | worked 840, regular 480, ot_candidate 360, nd 0, nd_ot 60, flags {`PRESENT`,`OT_UNAPPROVED`}, OK |
+| G18 | Stray log | IN 08:00, OUT 17:00 plus a log at 02:00 (D) | the 02:00 log is outside every window (tolerance 240 from 08:00 = 04:00): it is a stray log (`OUTSIDE_WINDOW` from `attributeLogs`, passed as `strayLogs`); worked 480, regular 480, flags {`PRESENT`,`STRAY_LOG`}, `PENDING_REVIEW` |
+| G19 | Resolution `MARK_ABSENT` on G14 | — | flags {`NO_LOGS`,`ABSENT`}, OK, minutes 0 (the resolution id in `computed_from` is asserted by the Task 10 API test, not the engine) |
+| G20 | Resolution `ACCEPT_AS_IS` on G4 | IN 07:55 | flags {`INCOMPLETE`,`ACCEPTED`}, OK, minutes 0 |
+| G21 | Format B declared break | IN 08:00, OUT 17:00, declaredBreakMinutes 90 | break 90, worked 450, undertime 30, regular 450, flags {`PRESENT`,`OVERBREAK`,`UNDERTIME`}, OK |
+| G22 | Flexible (band 06:00–20:00, core 10:00–15:00, expected 480, break 60 unpaid) | IN 09:30, OUT 18:00 | late 0, worked 450, undertime 30, regular 450, ot 0, flags {`PRESENT`,`UNDERTIME`}, OK |
 
 (Engine status values are `OK` and `PENDING_REVIEW` only. Period approval is the separate `approved` column on records, set by Task 10.)
 
@@ -162,7 +169,7 @@ Import-level golden cases (Task 9 acceptance): unknown employee (row `INVALID UN
 - Produces: `processDay(input: { workDate; shift: ShiftInstance|null; logs: AttendanceLog[] /* already attributed */; voidedLogIds: string[]; holidays: HolidayRef[]; declaredBreakMinutes: number|null; leave: LeaveInput|null; approvedOt: ApprovedOtInput|null; resolution: DayResolution|null; policy: AttendancePolicy }): DailyAttendanceResult` with `{ firstIn, lastOut, workedMin, regularMin, lateMin, undertimeMin, breakMin, otCandidateMin, otApprovedMin, ndMin, ndOtMin, restDay, holidayIds, flags, status, pairs, ignoredLogs, usedLogIds, policyVersion }`. `declaredBreakMinutes` (Format B) replaces gap-derived `break_min` when present.
   - `applyRounding(minutes, rounding): number`.
   - Day-type helper for Phase 6: `dayType(restDay, holidays): 'ORDINARY'|'REST_DAY'|'SPECIAL_NON_WORKING'|…` (keys match holiday pay rule `rules` keys).
-- [ ] Tests first: `golden.test.ts` runs every row of the Golden table G1–G20 with the exact values; rounding BLOCK UP/DOWN; `BEYOND_GRACE` vs `FROM_START`; flexible schedule (core 10:00–15:00, expected 480: IN 09:30 OUT 18:00 → late 0, worked 450 after 60 break deduction → undertime 30); `processDay` is deterministic (same input twice → deep-equal output; input not mutated).
+- [ ] Tests first: `golden.test.ts` runs every row of the Golden table G1–G22 with the exact values; rounding BLOCK UP/DOWN; `BEYOND_GRACE` vs `FROM_START`; `processDay` is deterministic (same input twice → deep-equal output; input not mutated).
 - [ ] Implement, run, commit.
 
 ### Task 4: Schedules, assignments, overrides and shift resolution
