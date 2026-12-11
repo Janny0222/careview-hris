@@ -157,8 +157,11 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
     if (declared === null) deduction = unpaid ? Math.max(0, scheduledBreak - gaps) : 0;
     else {
       // The declared break replaces the logged gaps entirely: gaps inside the shift count as
-      // time on the clock and the whole declared break comes off (may be negative here).
-      declaredUnpaid = unpaid ? Math.max(declared, scheduledBreak) : declared - scheduledBreak;
+      // time on the clock and the declared unpaid amount comes off (may be negative here).
+      // Unpaid break: all of max(declared, scheduled). Paid break: only the excess over it.
+      declaredUnpaid = unpaid
+        ? Math.max(declared, scheduledBreak)
+        : Math.max(0, declared - scheduledBreak);
       deduction = declaredUnpaid - gaps;
     }
   }

@@ -219,6 +219,38 @@ describe('processDay break, flex and ND corrections', () => {
     expect(pick(r)).toMatchObject({ worked: 450, nd: 390 });
   });
 
+  describe('paid break with a declared break', () => {
+    const paid = {
+      ...GOLDEN_SHIFTS.FIXED,
+      day: { ...GOLDEN_SHIFTS.FIXED.day, breakPaid: true },
+    };
+    const full = [log('a', '08:00', 'IN'), log('b', '17:00', 'OUT')];
+
+    it('declared shorter than scheduled deducts nothing', () => {
+      const r = processDay(base({ shift: paid, logs: full, declaredBreakMinutes: 30 }));
+      expect(r.workedMin).toBe(540);
+      expect(processDay(base({ shift: paid, logs: full, declaredBreakMinutes: 0 })).workedMin).toBe(
+        540,
+      );
+    });
+
+    it('declared longer than scheduled deducts only the excess', () => {
+      const r = processDay(base({ shift: paid, logs: full, declaredBreakMinutes: 90 }));
+      expect(r.workedMin).toBe(510);
+      expect(r.undertimeMin).toBe(30);
+    });
+
+    it('night shift: ND loses only the unpaid excess', () => {
+      const night = {
+        ...GOLDEN_SHIFTS.NIGHT,
+        day: { ...GOLDEN_SHIFTS.NIGHT.day, breakPaid: true },
+      };
+      const logs = [log('a', '22:00', 'IN'), log('b', '07:00', 'OUT', next)];
+      const r = processDay(base({ shift: night, logs, declaredBreakMinutes: 90 }));
+      expect(pick(r)).toMatchObject({ worked: 510, nd: 450 });
+    });
+  });
+
   it('BLOCK rounding with a block of 0 behaves as EXACT', () => {
     const policy = {
       ...GOLDEN_POLICY,
