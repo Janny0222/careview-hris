@@ -4187,6 +4187,2473 @@
         }
       }
     },
+    "/api/v1/holidays": {
+      "get": {
+        "summary": "List holidays (filter by year or date range, branch, type)",
+        "description": "With branchId: national rows plus that branch local holidays.",
+        "tags": [
+          "holidays"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "holiday:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2100
+            },
+            "required": false,
+            "name": "year",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "required": false,
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "required": false,
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "branchId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "REGULAR",
+                "SPECIAL_NON_WORKING",
+                "SPECIAL_WORKING",
+                "LOCAL",
+                "COMPANY"
+              ]
+            },
+            "required": false,
+            "name": "holidayType",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {}
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add a holiday",
+        "description": "LOCAL needs branchId and only LOCAL has one; REGULAR and SPECIAL_* need sourceReference (the proclamation). A double regular holiday is two rows with different names. 409 CONFLICT on the same date, branch and name.",
+        "tags": [
+          "holidays"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "holidayType": {
+                    "type": "string",
+                    "enum": [
+                      "REGULAR",
+                      "SPECIAL_NON_WORKING",
+                      "SPECIAL_WORKING",
+                      "LOCAL",
+                      "COMPANY"
+                    ]
+                  },
+                  "branchId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "sourceReference": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "date",
+                  "name",
+                  "holidayType"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/holidays/{id}": {
+      "patch": {
+        "summary": "Change a holiday (type is fixed; version check)",
+        "description": "409 VERSION_CONFLICT when the version is stale; 409 CONFLICT on a duplicate.",
+        "tags": [
+          "holidays"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "branchId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "sourceReference": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a holiday",
+        "tags": [
+          "holidays"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/holidays": {
+      "get": {
+        "summary": "The signed-in employee's holidays for a year",
+        "description": "National and company holidays plus local holidays of the branch the employee belonged to on that date. 404 when the account is not linked to an employee.",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "self:attendance",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2100
+            },
+            "required": true,
+            "name": "year",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {}
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance-policies": {
+      "get": {
+        "summary": "List attendance policy versions, newest first",
+        "tags": [
+          "attendance-policies"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "attendance_policy:read",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {}
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create the next attendance policy version (inactive until activated)",
+        "tags": [
+          "attendance-policies"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "attendance_policy:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "validFrom": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "validTo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "graceMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 120
+                  },
+                  "lateMode": {
+                    "type": "string",
+                    "enum": [
+                      "FROM_START",
+                      "BEYOND_GRACE"
+                    ]
+                  },
+                  "lateRounding": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "EXACT"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "BLOCK"
+                            ]
+                          },
+                          "minutes": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "enum": [
+                                  5
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  10
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  15
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  30
+                                ]
+                              }
+                            ]
+                          },
+                          "direction": {
+                            "type": "string",
+                            "enum": [
+                              "UP",
+                              "DOWN"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode",
+                          "minutes",
+                          "direction"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "undertimeRounding": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "EXACT"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "BLOCK"
+                            ]
+                          },
+                          "minutes": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "enum": [
+                                  5
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  10
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  15
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  30
+                                ]
+                              }
+                            ]
+                          },
+                          "direction": {
+                            "type": "string",
+                            "enum": [
+                              "UP",
+                              "DOWN"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode",
+                          "minutes",
+                          "direction"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "duplicateScanSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  },
+                  "minOtMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 240
+                  },
+                  "attributionToleranceMinutes": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 480
+                  },
+                  "otTailMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 960
+                  },
+                  "ndStart": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "ndEnd": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "normalDayMinutes": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 720
+                  }
+                },
+                "required": [
+                  "label",
+                  "validFrom",
+                  "graceMinutes",
+                  "lateMode",
+                  "lateRounding",
+                  "undertimeRounding",
+                  "duplicateScanSeconds",
+                  "minOtMinutes",
+                  "attributionToleranceMinutes",
+                  "otTailMinutes",
+                  "ndStart",
+                  "ndEnd",
+                  "normalDayMinutes"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance-policies/{id}": {
+      "get": {
+        "summary": "An attendance policy version",
+        "tags": [
+          "attendance-policies"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "attendance_policy:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit an attendance policy version that is not yet active",
+        "description": "409 INVALID_STATE once active (create a new version instead); 409 VERSION_CONFLICT when the version is stale.",
+        "tags": [
+          "attendance-policies"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "attendance_policy:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "validFrom": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "validTo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "graceMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 120
+                  },
+                  "lateMode": {
+                    "type": "string",
+                    "enum": [
+                      "FROM_START",
+                      "BEYOND_GRACE"
+                    ]
+                  },
+                  "lateRounding": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "EXACT"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "BLOCK"
+                            ]
+                          },
+                          "minutes": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "enum": [
+                                  5
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  10
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  15
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  30
+                                ]
+                              }
+                            ]
+                          },
+                          "direction": {
+                            "type": "string",
+                            "enum": [
+                              "UP",
+                              "DOWN"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode",
+                          "minutes",
+                          "direction"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "undertimeRounding": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "EXACT"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "type": "string",
+                            "enum": [
+                              "BLOCK"
+                            ]
+                          },
+                          "minutes": {
+                            "anyOf": [
+                              {
+                                "type": "number",
+                                "enum": [
+                                  5
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  10
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  15
+                                ]
+                              },
+                              {
+                                "type": "number",
+                                "enum": [
+                                  30
+                                ]
+                              }
+                            ]
+                          },
+                          "direction": {
+                            "type": "string",
+                            "enum": [
+                              "UP",
+                              "DOWN"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "mode",
+                          "minutes",
+                          "direction"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "duplicateScanSeconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 600
+                  },
+                  "minOtMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 240
+                  },
+                  "attributionToleranceMinutes": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 480
+                  },
+                  "otTailMinutes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 960
+                  },
+                  "ndStart": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "ndEnd": {
+                    "type": "string",
+                    "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+                  },
+                  "normalDayMinutes": {
+                    "type": "integer",
+                    "minimum": 60,
+                    "maximum": 720
+                  },
+                  "rowVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "rowVersion"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance-policies/{id}/activate": {
+      "post": {
+        "summary": "Activate an attendance policy version",
+        "description": "An open-ended version closes the previous open-ended one the day before its validFrom. 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE when already active. Recomputes unlocked daily records in its dates.",
+        "tags": [
+          "attendance-policies"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "attendance_policy:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rowVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/holiday-pay-rules": {
+      "get": {
+        "summary": "List holiday pay rule versions (filter by status)",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "DRAFT",
+                "ACTIVE",
+                "RETIRED"
+              ]
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {}
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create the next holiday pay rule version as a DRAFT",
+        "description": "Multipliers are decimal strings for every day type.",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "validFrom": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "validTo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "properties": {
+                      "ORDINARY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_NON_WORKING": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_NON_WORKING_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REGULAR": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REGULAR_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "DOUBLE_REGULAR": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "DOUBLE_REGULAR_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_WORKING": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "ORDINARY",
+                      "REST_DAY",
+                      "SPECIAL_NON_WORKING",
+                      "SPECIAL_NON_WORKING_REST_DAY",
+                      "REGULAR",
+                      "REGULAR_REST_DAY",
+                      "DOUBLE_REGULAR",
+                      "DOUBLE_REGULAR_REST_DAY",
+                      "SPECIAL_WORKING"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sourceReference": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  }
+                },
+                "required": [
+                  "validFrom",
+                  "rules",
+                  "sourceReference"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/holiday-pay-rules/{id}": {
+      "get": {
+        "summary": "A holiday pay rule version",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:read",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Edit a DRAFT holiday pay rule",
+        "description": "409 INVALID_STATE unless DRAFT; 409 VERSION_CONFLICT when the version is stale.",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "validFrom": {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "validTo": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date"
+                  },
+                  "rules": {
+                    "type": "object",
+                    "properties": {
+                      "ORDINARY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_NON_WORKING": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_NON_WORKING_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REGULAR": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "REGULAR_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "DOUBLE_REGULAR": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "DOUBLE_REGULAR_REST_DAY": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "SPECIAL_WORKING": {
+                        "type": "object",
+                        "properties": {
+                          "worked": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "notWorked": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ot": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          },
+                          "ndPremium": {
+                            "type": "string",
+                            "pattern": "^\\d{1,2}(\\.\\d{1,4})?$"
+                          }
+                        },
+                        "required": [
+                          "worked",
+                          "notWorked",
+                          "ot",
+                          "ndPremium"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "ORDINARY",
+                      "REST_DAY",
+                      "SPECIAL_NON_WORKING",
+                      "SPECIAL_NON_WORKING_REST_DAY",
+                      "REGULAR",
+                      "REGULAR_REST_DAY",
+                      "DOUBLE_REGULAR",
+                      "DOUBLE_REGULAR_REST_DAY",
+                      "SPECIAL_WORKING"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "sourceReference": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "rowVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "rowVersion"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/holiday-pay-rules/{id}/activate": {
+      "post": {
+        "summary": "Activate a DRAFT holiday pay rule (maker-checker)",
+        "description": "409 SAME_AUTHOR when the caller created the draft; 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE unless DRAFT. sourceReference confirms the issuance the multipliers were validated against.",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:activate",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceReference": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "rowVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "sourceReference"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/holiday-pay-rules/{id}/retire": {
+      "post": {
+        "summary": "Retire an ACTIVE holiday pay rule",
+        "description": "409 INVALID_STATE unless ACTIVE.",
+        "tags": [
+          "holiday-pay-rules"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "holiday_pay_rule:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "rowVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/employees": {
       "get": {
         "summary": "Employee directory (search, filter, sort, paginate)",
@@ -8034,7 +10501,17 @@
                 "schedule_assignment.updated",
                 "schedule_assignment.deleted",
                 "schedule_override.created",
-                "schedule_override.deleted"
+                "schedule_override.deleted",
+                "holiday.created",
+                "holiday.updated",
+                "holiday.deleted",
+                "attendance_policy.created",
+                "attendance_policy.updated",
+                "attendance_policy.activated",
+                "holiday_pay_rule.created",
+                "holiday_pay_rule.updated",
+                "holiday_pay_rule.activated",
+                "holiday_pay_rule.retired"
               ]
             },
             "required": false,

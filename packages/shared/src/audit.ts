@@ -51,5 +51,15 @@ export const AUDIT_ACTIONS = [
   'schedule_assignment.deleted',
   'schedule_override.created',
   'schedule_override.deleted',
+  'holiday.created',
+  'holiday.updated',
+  'holiday.deleted',
+  'attendance_policy.created',
+  'attendance_policy.updated',
+  'attendance_policy.activated',
+  'holiday_pay_rule.created',
+  'holiday_pay_rule.updated',
+  'holiday_pay_rule.activated',
+  'holiday_pay_rule.retired',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -11,7 +11,7 @@ export {
   type ResolvedDay,
   type SchedulesService,
 } from './schedules.service.ts';
-export { resolveShift, resolveShifts, shiftKey } from './resolve-shift.ts';
+export { loadEmployment, resolveShift, resolveShifts, shiftKey } from './resolve-shift.ts';
 export type {
   ScheduleAssignmentDto,
   ScheduleDayDto,

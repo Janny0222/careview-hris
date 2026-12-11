@@ -198,6 +198,31 @@ const ASSIGNMENT_SCOPE = `valid_from <= CAST(:to AS date)
           AND (valid_to IS NULL OR valid_to >= CAST(:from AS date)))))`;
 
 /**
+ * The only batched employment lookup (employees/ has per-employee and "today" queries only): the
+ * employment_history rows of the employees that touch `[from, to]`, one query for any number of
+ * employees. Also used for an employee's branch on a date (`/me/holidays`).
+ */
+export function loadEmployment(
+  employeeIds: readonly string[],
+  from: string,
+  to: string,
+  t?: Transaction,
+): Promise<ResolutionEmployment[]> {
+  return sequelize.query<ResolutionEmployment>(
+    `SELECT employee_id AS "employeeId", ${date('valid_from')} AS "validFrom",
+       ${date('valid_to')} AS "validTo", branch_id AS "branchId", department_id AS "departmentId"
+     FROM employment_history
+     WHERE employee_id IN (:ids) AND valid_from <= CAST(:to AS date)
+       AND (valid_to IS NULL OR valid_to >= CAST(:from AS date))`,
+    {
+      replacements: { ids: [...employeeIds], from, to },
+      type: QueryTypes.SELECT,
+      ...(t ? { transaction: t } : {}),
+    },
+  );
+}
+
+/**
  * Loads the resolution data in exactly four queries, whatever the range or employee count:
  * employment rows, assignments, schedules with their days, and overrides.
  */
@@ -213,15 +238,7 @@ export async function loadResolutionData(
   } as const;
   const opts = t ? { ...base, transaction: t } : base;
 
-  // The only batched employment lookup: employees/ has per-employee and "today" queries only.
-  const employment = await sequelize.query<ResolutionEmployment>(
-    `SELECT employee_id AS "employeeId", ${date('valid_from')} AS "validFrom",
-       ${date('valid_to')} AS "validTo", branch_id AS "branchId", department_id AS "departmentId"
-     FROM employment_history
-     WHERE employee_id IN (:ids) AND valid_from <= CAST(:to AS date)
-       AND (valid_to IS NULL OR valid_to >= CAST(:from AS date))`,
-    opts,
-  );
+  const employment = await loadEmployment(employeeIds, from, to, t);
   const assignments = await sequelize.query<ResolutionAssignment>(
     `SELECT target_type AS "targetType", target_id AS "targetId", schedule_id AS "scheduleId",
        ${date('valid_from')} AS "validFrom", ${date('valid_to')} AS "validTo",

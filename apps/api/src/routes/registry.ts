@@ -24,6 +24,18 @@ import {
   updateEmployeeSchema,
   auditListQuerySchema,
   createPeriodSchema,
+  activatePayRuleSchema,
+  activatePolicySchema,
+  createHolidaySchema,
+  createPayRuleSchema,
+  createPolicySchema,
+  listHolidaysQuerySchema,
+  listPayRulesQuerySchema,
+  ownHolidaysQuerySchema,
+  retirePayRuleSchema,
+  updateHolidaySchema,
+  updatePayRuleSchema,
+  updatePolicySchema,
   archiveScheduleSchema,
   createScheduleAssignmentSchema,
   createScheduleOverrideSchema,
@@ -523,6 +535,170 @@ export const routeRegistry: readonly RouteSpec[] = [
       description: '404 when the account is not linked to an employee.',
       query: resolvedScheduleQuerySchema,
       response: listEnvelope,
+    },
+  },
+
+  // Holiday calendar, attendance policy versions and holiday pay rule versions (Phase 4).
+  // Holiday and policy writes recompute unlocked daily records; pay rules are stored multipliers
+  // only (DRAFT until a second person activates them) and no computation reads them yet.
+  {
+    method: 'GET',
+    path: '/api/v1/holidays',
+    permission: 'holiday:read',
+    docs: {
+      summary: 'List holidays (filter by year or date range, branch, type)',
+      description: 'With branchId: national rows plus that branch local holidays.',
+      query: listHolidaysQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/holidays',
+    permission: 'holiday:manage',
+    docs: {
+      summary: 'Add a holiday',
+      description:
+        'LOCAL needs branchId and only LOCAL has one; REGULAR and SPECIAL_* need sourceReference (the proclamation). A double regular holiday is two rows with different names. 409 CONFLICT on the same date, branch and name.',
+      body: createHolidaySchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/holidays/:id',
+    permission: 'holiday:manage',
+    docs: {
+      summary: 'Change a holiday (type is fixed; version check)',
+      description: '409 VERSION_CONFLICT when the version is stale; 409 CONFLICT on a duplicate.',
+      params: idParam,
+      body: updateHolidaySchema,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/holidays/:id',
+    permission: 'holiday:manage',
+    docs: { summary: 'Delete a holiday', params: idParam, status: 204 },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/holidays',
+    permission: 'self:attendance',
+    docs: {
+      summary: "The signed-in employee's holidays for a year",
+      description:
+        'National and company holidays plus local holidays of the branch the employee belonged to on that date. 404 when the account is not linked to an employee.',
+      query: ownHolidaysQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-policies',
+    permission: 'attendance_policy:read',
+    docs: { summary: 'List attendance policy versions, newest first', response: listEnvelope },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-policies',
+    permission: 'attendance_policy:manage',
+    docs: {
+      summary: 'Create the next attendance policy version (inactive until activated)',
+      body: createPolicySchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-policies/:id',
+    permission: 'attendance_policy:read',
+    docs: { summary: 'An attendance policy version', params: idParam },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/attendance-policies/:id',
+    permission: 'attendance_policy:manage',
+    docs: {
+      summary: 'Edit an attendance policy version that is not yet active',
+      description:
+        '409 INVALID_STATE once active (create a new version instead); 409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: updatePolicySchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-policies/:id/activate',
+    permission: 'attendance_policy:manage',
+    docs: {
+      summary: 'Activate an attendance policy version',
+      description:
+        'An open-ended version closes the previous open-ended one the day before its validFrom. 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE when already active. Recomputes unlocked daily records in its dates.',
+      params: idParam,
+      body: activatePolicySchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/holiday-pay-rules',
+    permission: 'holiday_pay_rule:read',
+    docs: {
+      summary: 'List holiday pay rule versions (filter by status)',
+      query: listPayRulesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/holiday-pay-rules',
+    permission: 'holiday_pay_rule:manage',
+    docs: {
+      summary: 'Create the next holiday pay rule version as a DRAFT',
+      description: 'Multipliers are decimal strings for every day type.',
+      body: createPayRuleSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/holiday-pay-rules/:id',
+    permission: 'holiday_pay_rule:read',
+    docs: { summary: 'A holiday pay rule version', params: idParam },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/holiday-pay-rules/:id',
+    permission: 'holiday_pay_rule:manage',
+    docs: {
+      summary: 'Edit a DRAFT holiday pay rule',
+      description:
+        '409 INVALID_STATE unless DRAFT; 409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: updatePayRuleSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/holiday-pay-rules/:id/activate',
+    permission: 'holiday_pay_rule:activate',
+    docs: {
+      summary: 'Activate a DRAFT holiday pay rule (maker-checker)',
+      description:
+        '409 SAME_AUTHOR when the caller created the draft; 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE unless DRAFT. sourceReference confirms the issuance the multipliers were validated against.',
+      params: idParam,
+      body: activatePayRuleSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/holiday-pay-rules/:id/retire',
+    permission: 'holiday_pay_rule:manage',
+    docs: {
+      summary: 'Retire an ACTIVE holiday pay rule',
+      description: '409 INVALID_STATE unless ACTIVE.',
+      params: idParam,
+      body: retirePayRuleSchema,
     },
   },
 

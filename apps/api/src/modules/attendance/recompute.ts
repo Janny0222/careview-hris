@@ -12,7 +12,7 @@ export interface RecomputeWindow {
   /** `YYYY-MM-DD`, inclusive; `null` is open-ended. */
   to: string | null;
   /*
-   * Scope: exactly one of `employeeIds`, `target` or `scheduleId` is set.
+   * Scope: exactly one of `employeeIds`, `target`, `scheduleId` or `allEmployees` is set.
    */
   /** Limits the window to these employees. */
   employeeIds?: string[];
@@ -20,6 +20,12 @@ export interface RecomputeWindow {
   target?: { type: ScheduleTargetType; id: string };
   /** Every employee whose shift in the window resolves to this schedule (a schedule edit). */
   scheduleId?: string;
+  /**
+   * Every employee with a record in the window: a national holiday or an attendance policy
+   * version (neither is scoped to a person, department or branch). A LOCAL holiday uses
+   * `target: { type: 'BRANCH', id }` instead.
+   */
+  allEmployees?: true;
   /** Why (the audited action name, for the job log). */
   reason: string;
 }

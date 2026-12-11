@@ -18,6 +18,7 @@ import * as m0016 from './0016-employee-imports.ts';
 import * as m0017 from './0017-phase4-permissions.ts';
 import * as m0018 from './0018-payroll-periods.ts';
 import * as m0019 from './0019-schedules.ts';
+import * as m0020 from './0020-holidays-policies.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -52,4 +53,5 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0017, name: '0017-phase4-permissions.ts' },
   { ...m0018, name: '0018-payroll-periods.ts' },
   { ...m0019, name: '0019-schedules.ts' },
+  { ...m0020, name: '0020-holidays-policies.ts' },
 ];

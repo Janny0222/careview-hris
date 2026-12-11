@@ -33,6 +33,15 @@ import {
   schedulesRoutes,
   schedulesService,
 } from './modules/schedules/index.ts';
+import {
+  holidaysRoutes,
+  holidaysService,
+  ownHolidaysRoutes,
+  payRulesRoutes,
+  payRulesService,
+  policiesRoutes,
+  policiesService,
+} from './modules/holidays/index.ts';
 import { employeesRoutes, employeesService, selfRoutes } from './modules/employees/index.ts';
 import { createDocumentsService, documentsRoutes } from './modules/documents/index.ts';
 import {
@@ -127,6 +136,10 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/employees', (r) => documentsRoutes(r, documentsService));
   routes.mount('/api/v1/me', (r) => selfRoutes(r, employeesService, rbacService, documentsService));
   routes.mount('/api/v1/me', (r) => ownScheduleRoutes(r, schedulesService));
+  routes.mount('/api/v1/me', (r) => ownHolidaysRoutes(r, holidaysService));
+  routes.mount('/api/v1/holidays', (r) => holidaysRoutes(r, holidaysService));
+  routes.mount('/api/v1/attendance-policies', (r) => policiesRoutes(r, policiesService));
+  routes.mount('/api/v1/holiday-pay-rules', (r) => payRulesRoutes(r, payRulesService));
   const importsService = createImportsService({ storage });
   routes.mount('/api/v1/employee-imports', (r) => importsRoutes(r, importsService));
   routes.mount('/api/v1/import-mapping-profiles', (r) => mappingProfilesRoutes(r, importsService));
