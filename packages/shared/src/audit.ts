@@ -43,5 +43,13 @@ export const AUDIT_ACTIONS = [
   'mapping_profile.deleted',
   'payroll_period.created',
   'payroll_period.updated',
+  'schedule.created',
+  'schedule.updated',
+  'schedule.archived',
+  'schedule_assignment.created',
+  'schedule_assignment.updated',
+  'schedule_assignment.deleted',
+  'schedule_override.created',
+  'schedule_override.deleted',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

@@ -24,6 +24,7 @@ export const ERROR_CODES = [
   'CONCURRENT_UPDATE',
   'PERIOD_LOCKED',
   'PERIOD_OVERLAP',
+  'SCHEDULE_OVERLAP',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

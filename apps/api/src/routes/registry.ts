@@ -24,6 +24,16 @@ import {
   updateEmployeeSchema,
   auditListQuerySchema,
   createPeriodSchema,
+  archiveScheduleSchema,
+  createScheduleAssignmentSchema,
+  createScheduleOverrideSchema,
+  createScheduleSchema,
+  listScheduleAssignmentsQuerySchema,
+  listScheduleOverridesQuerySchema,
+  listSchedulesQuerySchema,
+  resolvedScheduleQuerySchema,
+  updateScheduleAssignmentSchema,
+  updateScheduleSchema,
   listPeriodsQuerySchema,
   updatePeriodSchema,
   listOrgQuerySchema,
@@ -356,6 +366,163 @@ export const routeRegistry: readonly RouteSpec[] = [
         '409 PERIOD_LOCKED when the period attendance is APPROVED; 409 PERIOD_OVERLAP; 409 VERSION_CONFLICT when the version is stale.',
       params: idParam,
       body: updatePeriodSchema,
+    },
+  },
+
+  // Work schedules, assignments and overrides (Phase 4). Resolution: override > employee >
+  // department > branch assignment. Writes touching a date in an APPROVED period for an affected
+  // employee answer 409 PERIOD_LOCKED; every write recomputes unlocked daily records.
+  {
+    method: 'GET',
+    path: '/api/v1/schedules',
+    permission: 'schedule:read',
+    docs: {
+      summary: 'List work schedules (without days)',
+      query: listSchedulesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/schedules',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Create a work schedule with its days',
+      description:
+        'FIXED and FLEXIBLE use ISO weekdays 1-7 as dayKey; ROTATING uses 1..rotationLengthDays. Days not listed are rest days. 409 CONFLICT when the code is in use.',
+      body: createScheduleSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/schedules/:id',
+    permission: 'schedule:read',
+    docs: { summary: 'A work schedule with its days', params: idParam },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/schedules/:id',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Update a work schedule; days, when sent, replace the whole set',
+      description:
+        'Code, shift type and rotation length cannot change. 409 VERSION_CONFLICT when the version is stale. Recomputes unlocked daily records of everyone assigned.',
+      params: idParam,
+      body: updateScheduleSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/schedules/:id/archive',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Archive a work schedule (it can no longer be assigned)',
+      description: '409 VERSION_CONFLICT when the version is stale.',
+      params: idParam,
+      body: archiveScheduleSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/schedule-assignments',
+    permission: 'schedule:read',
+    docs: {
+      summary: 'List schedule assignments (filter by target, schedule or date range)',
+      query: listScheduleAssignmentsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/schedule-assignments',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Assign a schedule to an employee, department or branch for a date range',
+      description:
+        '409 SCHEDULE_OVERLAP when the target already has an assignment in the range; 409 PERIOD_LOCKED for an employee assignment touching a locked date; rotationAnchorDate is required for ROTATING schedules only.',
+      body: createScheduleAssignmentSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'PATCH',
+    path: '/api/v1/schedule-assignments/:id',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Change an assignment (schedule, dates, anchor; version check)',
+      description:
+        '409 SCHEDULE_OVERLAP; 409 PERIOD_LOCKED when an employee assignment change touches a locked date; 409 VERSION_CONFLICT.',
+      params: idParam,
+      body: updateScheduleAssignmentSchema,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/schedule-assignments/:id',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Delete an assignment that never covered a locked date',
+      description:
+        '409 PERIOD_LOCKED when it covered a locked date: end-date it with PATCH instead.',
+      params: idParam,
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/schedule-overrides',
+    permission: 'schedule:read',
+    docs: {
+      summary: 'List single-day schedule overrides',
+      query: listScheduleOverridesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/schedule-overrides',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Override one employee shift (or rest day) on one date',
+      description:
+        '409 PERIOD_LOCKED when the date is in an approved period; 409 CONFLICT when the employee already has an override that day.',
+      body: createScheduleOverrideSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/schedule-overrides/:id',
+    permission: 'schedule:manage',
+    docs: {
+      summary: 'Remove a schedule override',
+      description: '409 PERIOD_LOCKED when the date is in an approved period.',
+      params: idParam,
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/employees/:id/schedule',
+    permission: 'schedule:read',
+    docs: {
+      summary: "An employee's resolved shifts for each date of a range (max 62 days)",
+      description: 'Each item is { date, shift } with shift null when nothing applies.',
+      params: idParam,
+      query: resolvedScheduleQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/schedule',
+    permission: 'self:attendance',
+    docs: {
+      summary: "The signed-in employee's own resolved shifts (max 62 days)",
+      description: '404 when the account is not linked to an employee.',
+      query: resolvedScheduleQuerySchema,
+      response: listEnvelope,
     },
   },
 
