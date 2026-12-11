@@ -48,13 +48,20 @@ export function removeWithin(intervals: Interval[], window: Interval, minutes: n
   return out;
 }
 
-/** Total minutes of the part of the gaps between consecutive pairs that lies inside `bounds`. */
-export function gapMinutes(pairs: Interval[], bounds: Interval): number {
-  let total = 0;
+/** The parts of the gaps between consecutive pairs that lie inside `bounds`. */
+export function gapIntervals(pairs: Interval[], bounds: Interval): Interval[] {
+  const out: Interval[] = [];
   for (let i = 0; i + 1 < pairs.length; i++) {
-    total += overlapMinutes({ start: pairs[i]!.end, end: pairs[i + 1]!.start }, bounds);
+    const start = Math.max(pairs[i]!.end, bounds.start);
+    const end = Math.min(pairs[i + 1]!.start, bounds.end);
+    if (end > start) out.push({ start, end });
   }
-  return total;
+  return out;
+}
+
+/** Total minutes of the gaps between consecutive pairs that lie inside `bounds`. */
+export function gapMinutes(pairs: Interval[], bounds: Interval): number {
+  return gapIntervals(pairs, bounds).reduce((sum, g) => sum + (g.end - g.start), 0);
 }
 
 /**

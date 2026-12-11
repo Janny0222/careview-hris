@@ -58,8 +58,9 @@ describe('golden attendance cases G1-G22', () => {
       });
       expect(result.restDay).toBe(c.shift.day.isRestDay);
       expect(result.otApprovedMin).toBe(0);
+      const dupes = new Set(c.expected.duplicateLogIds);
+      expect(result.usedLogIds).toEqual(dayLogs.filter((l) => !dupes.has(l.id)).map((l) => l.id));
       const used = new Set(result.usedLogIds);
-      expect(result.usedLogIds).toEqual(dayLogs.filter((l) => used.has(l.id)).map((l) => l.id));
       for (const id of result.ignoredLogs.map((i) => i.logId)) expect(used.has(id)).toBe(false);
       if (result.pairs.length > 0) {
         expect(result.firstIn).toBe(result.pairs[0]!.in);

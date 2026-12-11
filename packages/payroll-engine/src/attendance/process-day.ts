@@ -1,11 +1,13 @@
 import { cleanLogs } from './clean.ts';
 import {
   assumedBreakWindow,
+  gapIntervals,
   gapMinutes,
   ndWindows,
   splitNd,
   overlapMinutes,
   removeWithin,
+  subtractInterval as subtractAll,
   type Interval,
 } from './metrics.ts';
 import { pairLogs } from './pair.ts';
@@ -149,12 +151,15 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
   // Unpaid break time still to be taken off worked time, on top of the logged gaps (which pair
   // time already excludes). A declared break replaces the logged gaps, so the gaps count once.
   let deduction = 0;
+  let declaredUnpaid = 0;
   if (spans) {
     const declared = input.declaredBreakMinutes;
     if (declared === null) deduction = unpaid ? Math.max(0, scheduledBreak - gaps) : 0;
     else {
-      const unpaidTotal = unpaid ? Math.max(declared, scheduledBreak) : declared - scheduledBreak;
-      deduction = Math.max(0, unpaidTotal - gaps);
+      // The declared break replaces the logged gaps entirely: gaps inside the shift count as
+      // time on the clock and the whole declared break comes off (may be negative here).
+      declaredUnpaid = unpaid ? Math.max(declared, scheduledBreak) : declared - scheduledBreak;
+      deduction = declaredUnpaid - gaps;
     }
   }
   const overbreakMin = Math.max(0, breakMin - scheduledBreak);
@@ -182,7 +187,19 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
   if (ndEligible) {
     // The undeducted remainder of the break is not worked time: take it from the covered
     // part of the assumed window (logged gaps are already outside the pairs).
-    const covered = deduction > 0 ? removeWithin(pairs, window, deduction) : pairs;
+    let covered = pairs;
+    if (input.declaredBreakMinutes !== null) {
+      // Gaps inside the shift are on the clock; the declared unpaid break (centred where the
+      // scheduled window sits) comes off, clipped to the covered time.
+      if (spans && declaredUnpaid > 0) {
+        const clock = [...pairs, ...gapIntervals(pairs, bounds)];
+        const centre = (window.start + window.end) / 2;
+        const start = Math.floor(centre - declaredUnpaid / 2);
+        covered = subtractAll(clock, { start, end: start + declaredUnpaid });
+      }
+    } else if (deduction > 0) {
+      covered = removeWithin(pairs, window, deduction);
+    }
     ({ nd, ndOt } = splitNd(covered, windows, shiftEnd));
   }
 

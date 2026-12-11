@@ -201,11 +201,11 @@ describe('processDay break, flex and ND corrections', () => {
     expect(pick(r)).toMatchObject({ worked: 240, late: 240, under: 0, regular: 240 });
   });
 
-  it('declared break and logged gaps are not both deducted', () => {
+  it('declared break replaces logged gaps: 08-12 + 13:30-17 with declared 60 gives worked 480', () => {
     const logs = [
       log('a', '08:00', 'IN'),
       log('b', '12:00', 'OUT'),
-      log('c', '13:00', 'IN'),
+      log('c', '13:30', 'IN'),
       log('d', '17:00', 'OUT'),
     ];
     const r = processDay(base({ logs, declaredBreakMinutes: 60 }));
@@ -213,8 +213,13 @@ describe('processDay break, flex and ND corrections', () => {
     expect(r.regularMin).toBe(480);
   });
 
-  it('a late typed IN after the shift end goes to the rest day, not the night shift tail', () => {
-    // Covered in attribute.test.ts; here: BLOCK rounding of 0 is EXACT.
+  it('night shift with a declared 90 minute break: ND is 390', () => {
+    const logs = [log('a', '22:00', 'IN'), log('b', '07:00', 'OUT', next)];
+    const r = processDay(base({ shift: GOLDEN_SHIFTS.NIGHT, logs, declaredBreakMinutes: 90 }));
+    expect(pick(r)).toMatchObject({ worked: 450, nd: 390 });
+  });
+
+  it('BLOCK rounding with a block of 0 behaves as EXACT', () => {
     const policy = {
       ...GOLDEN_POLICY,
       lateRounding: { mode: 'BLOCK', minutes: 0, direction: 'UP' } as never,
