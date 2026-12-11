@@ -94,7 +94,14 @@ describe('processDay', () => {
     expect(r.regularMin).toBe(480);
     expect(r.lateMin).toBe(0);
     expect(r.restDay).toBe(false);
-    expect(r.flags).toContain('PRESENT');
+    expect(r.flags).toEqual(['PRESENT', 'NO_SCHEDULE', 'OT_UNAPPROVED']);
+    expect(r.status).toBe('PENDING_REVIEW');
+  });
+
+  it('no shift and no logs is OK with no flags', () => {
+    const r = processDay(base({ shift: null }));
+    expect(r.flags).toEqual([]);
+    expect(r.status).toBe('OK');
   });
 
   it('SPECIAL_WORKING holiday with no logs still needs review (NO_LOGS + HOLIDAY)', () => {

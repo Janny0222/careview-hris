@@ -30,6 +30,7 @@ export const GOLDEN_POLICY: AttendancePolicy = {
   duplicateScanSeconds: 60,
   minOtMinutes: 30,
   attributionToleranceMinutes: 240,
+  otTailMinutes: 480,
   ndStart: '22:00',
   ndEnd: '06:00',
   normalDayMinutes: 480,

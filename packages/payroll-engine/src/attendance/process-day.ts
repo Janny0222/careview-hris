@@ -51,6 +51,7 @@ const FLAG_ORDER: AttendanceFlag[] = [
   'NO_LOGS',
   'INFERRED_TYPES',
   'STRAY_LOG',
+  'NO_SCHEDULE',
   'REST_DAY',
   'REST_DAY_WORKED',
   'HOLIDAY',
@@ -215,6 +216,7 @@ export function processDay(input: ProcessDayInput): DailyAttendanceResult {
 
   if (holidays.length > 0) flags.add('HOLIDAY');
   if (restDay) flags.add('REST_DAY');
+  if (shift === null && kept.length > 0) flags.add('NO_SCHEDULE');
 
   if (paired.problem !== null) {
     flags.add(paired.problem);
@@ -243,7 +245,11 @@ export function processDay(input: ProcessDayInput): DailyAttendanceResult {
   if (metrics.otCandidateMin > 0 && otApprovedMin === 0) flags.add('OT_UNAPPROVED');
   if (input.strayLogs.length > 0) flags.add('STRAY_LOG');
 
-  let review = paired.problem !== null || flags.has('NO_LOGS') || flags.has('STRAY_LOG');
+  let review =
+    paired.problem !== null ||
+    flags.has('NO_LOGS') ||
+    flags.has('STRAY_LOG') ||
+    flags.has('NO_SCHEDULE');
   if (resolution !== null) {
     flags.add(RESOLUTION_FLAG[resolution.kind]);
     review = false;

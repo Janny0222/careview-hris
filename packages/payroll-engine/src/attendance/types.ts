@@ -16,6 +16,7 @@ export type AttendanceFlag =
   | 'NO_LOGS'
   | 'INFERRED_TYPES'
   | 'STRAY_LOG'
+  | 'NO_SCHEDULE'
   | 'REST_DAY'
   | 'REST_DAY_WORKED'
   | 'HOLIDAY'
@@ -83,6 +84,8 @@ export interface AttendancePolicy {
   duplicateScanSeconds: number;
   minOtMinutes: number;
   attributionToleranceMinutes: number;
+  /** Minutes after a workday shift's end in which a log still attributes to that shift (late OT). */
+  otTailMinutes: number;
   /** `HH:mm` night-differential window; wraps midnight when end <= start. */
   ndStart: string;
   ndEnd: string;

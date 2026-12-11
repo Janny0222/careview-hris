@@ -11,6 +11,7 @@ export const ATTENDANCE_FLAGS = [
   'NO_LOGS',
   'INFERRED_TYPES',
   'STRAY_LOG',
+  'NO_SCHEDULE',
   'REST_DAY',
   'REST_DAY_WORKED',
   'HOLIDAY',

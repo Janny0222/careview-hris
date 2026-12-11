@@ -27,7 +27,7 @@ export interface AttributionResult {
 }
 
 /**
- * Assign each log to the shift whose window [start - tol, end + tol] contains it. When windows
+ * Assign each log to the shift whose window [start - tol, end + otTail] contains it. When windows
  * overlap (back-to-back overnight shifts) the log goes to the shift whose start or end is
  * nearer; ties go to the earlier shift.
  */
@@ -37,6 +37,7 @@ export function attributeLogs(
   policy: AttendancePolicy,
 ): AttributionResult {
   const tolSec = policy.attributionToleranceMinutes * 60;
+  const tailSec = policy.otTailMinutes * 60;
   const candidates = shifts
     .map((shift) => {
       const b = shiftBounds(shift);
@@ -57,14 +58,21 @@ export function attributeLogs(
     .sort((a, b) => a.t - b.t || a.log.id.localeCompare(b.log.id));
 
   for (const { log, t } of ordered) {
-    let best: { workDate: string; distance: number } | null = null;
+    let best: { workDate: string; tier: number; distance: number } | null = null;
     for (const c of candidates) {
-      if (t < c.start - tolSec || t > c.end + tolSec) continue;
-      // A log inside a workday span belongs to that shift outright (-1 also beats a rest day at 0).
+      // Workday windows are [start - tolerance, end + OT tail]; a rest day is the calendar day +- tolerance.
+      const before = tolSec;
+      const after = c.isRestDay ? tolSec : tailSec;
+      if (t < c.start - before || t > c.end + after) continue;
+      // Containment in a workday span wins outright; then any workday window beats every rest
+      // day window; between equals the nearer edge decides.
       const inside = !c.isRestDay && t >= c.start && t <= c.end;
+      const tier = c.isRestDay ? 1 : 0;
       const distance = inside ? -1 : Math.min(Math.abs(t - c.start), Math.abs(t - c.end));
       // Candidates are ordered earliest first, so a strict < keeps the earlier shift on ties.
-      if (best === null || distance < best.distance) best = { workDate: c.workDate, distance };
+      if (best === null || tier < best.tier || (tier === best.tier && distance < best.distance)) {
+        best = { workDate: c.workDate, tier, distance };
+      }
     }
     if (best === null) {
       stray.push(log);
