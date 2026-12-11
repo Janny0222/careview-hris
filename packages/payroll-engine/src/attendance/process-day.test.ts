@@ -163,6 +163,69 @@ describe('processDay', () => {
   });
 });
 
+describe('processDay break, flex and ND corrections', () => {
+  const pick = (r: ReturnType<typeof processDay>) => ({
+    worked: r.workedMin,
+    late: r.lateMin,
+    under: r.undertimeMin,
+    regular: r.regularMin,
+    nd: r.ndMin,
+    ndOt: r.ndOtMin,
+  });
+  const next = '2026-12-02';
+
+  it('night shift with a partly logged break: ND excludes the logged gap and the rest of the break', () => {
+    const logs = [
+      log('a', '22:00', 'IN'),
+      log('b', '02:00', 'OUT', next),
+      log('c', '02:30', 'IN', next),
+      log('d', '07:00', 'OUT', next),
+    ];
+    const r = processDay(base({ shift: GOLDEN_SHIFTS.NIGHT, logs }));
+    expect(pick(r)).toMatchObject({ worked: 480, nd: 420, ndOt: 0 });
+  });
+
+  it('flexible early leave is not counted twice (worked 180, undertime 300)', () => {
+    const logs = [log('a', '10:00', 'IN'), log('b', '14:00', 'OUT')];
+    const r = processDay(base({ shift: GOLDEN_SHIFTS.FLEX, logs }));
+    expect(pick(r)).toMatchObject({ worked: 180, under: 300, regular: 180 });
+  });
+
+  it('half day morning: the unworked lunch is not undertime', () => {
+    const r = processDay(base({ logs: [log('a', '08:00', 'IN'), log('b', '12:00', 'OUT')] }));
+    expect(pick(r)).toMatchObject({ worked: 240, under: 240, regular: 240, late: 0 });
+  });
+
+  it('half day afternoon: the unworked lunch is not late', () => {
+    const r = processDay(base({ logs: [log('a', '13:00', 'IN'), log('b', '17:00', 'OUT')] }));
+    expect(pick(r)).toMatchObject({ worked: 240, late: 240, under: 0, regular: 240 });
+  });
+
+  it('declared break and logged gaps are not both deducted', () => {
+    const logs = [
+      log('a', '08:00', 'IN'),
+      log('b', '12:00', 'OUT'),
+      log('c', '13:00', 'IN'),
+      log('d', '17:00', 'OUT'),
+    ];
+    const r = processDay(base({ logs, declaredBreakMinutes: 60 }));
+    expect(r.workedMin).toBe(480);
+    expect(r.regularMin).toBe(480);
+  });
+
+  it('a late typed IN after the shift end goes to the rest day, not the night shift tail', () => {
+    // Covered in attribute.test.ts; here: BLOCK rounding of 0 is EXACT.
+    const policy = {
+      ...GOLDEN_POLICY,
+      lateRounding: { mode: 'BLOCK', minutes: 0, direction: 'UP' } as never,
+    };
+    const r = processDay(
+      base({ logs: [log('a', '08:20', 'IN'), log('b', '17:00', 'OUT')], policy }),
+    );
+    expect(r.lateMin).toBe(20);
+  });
+});
+
 describe('dayType', () => {
   it('maps rest day and holiday combinations to pay rule keys', () => {
     expect(dayType(false, [])).toBe('ORDINARY');

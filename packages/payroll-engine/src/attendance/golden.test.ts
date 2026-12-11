@@ -56,6 +56,18 @@ describe('golden attendance cases G1-G22', () => {
         status: e.status,
         holidayIds: e.holidayIds,
       });
+      expect(result.restDay).toBe(c.shift.day.isRestDay);
+      expect(result.otApprovedMin).toBe(0);
+      const used = new Set(result.usedLogIds);
+      expect(result.usedLogIds).toEqual(dayLogs.filter((l) => used.has(l.id)).map((l) => l.id));
+      for (const id of result.ignoredLogs.map((i) => i.logId)) expect(used.has(id)).toBe(false);
+      if (result.pairs.length > 0) {
+        expect(result.firstIn).toBe(result.pairs[0]!.in);
+        expect(result.lastOut).toBe(result.pairs[result.pairs.length - 1]!.out);
+      } else {
+        expect(result.firstIn).toBeNull();
+        expect(result.lastOut).toBeNull();
+      }
       expect([...result.flags].sort()).toEqual([...e.flags].sort());
       expect(
         result.ignoredLogs.filter((i) => i.reason === 'DUPLICATE_SCAN').map((i) => i.logId),

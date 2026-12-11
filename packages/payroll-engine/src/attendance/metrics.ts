@@ -27,6 +27,27 @@ export function subtractInterval(from: Interval[], cut: Interval): Interval[] {
   return out;
 }
 
+/**
+ * Remove `minutes` of covered time from `intervals`, taking it from the parts that lie inside
+ * `window`, earliest first. Used to place the unworked remainder of an unpaid break.
+ */
+export function removeWithin(intervals: Interval[], window: Interval, minutes: number): Interval[] {
+  let left = minutes;
+  let out: Interval[] = [];
+  for (const i of [...intervals].sort((a, b) => a.start - b.start)) {
+    const start = Math.max(i.start, window.start);
+    const end = Math.min(i.end, window.end);
+    const cut = left > 0 && end > start ? Math.min(left, end - start) : 0;
+    if (cut > 0) {
+      left -= cut;
+      out = out.concat(subtractInterval([i], { start, end: start + cut }));
+    } else {
+      out.push(i);
+    }
+  }
+  return out;
+}
+
 /** Total minutes of the part of the gaps between consecutive pairs that lies inside `bounds`. */
 export function gapMinutes(pairs: Interval[], bounds: Interval): number {
   let total = 0;

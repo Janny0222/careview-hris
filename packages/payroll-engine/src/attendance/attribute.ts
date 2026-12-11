@@ -67,7 +67,10 @@ export function attributeLogs(
       // Containment in a workday span wins outright; then any workday window beats every rest
       // day window; between equals the nearer edge decides.
       const inside = !c.isRestDay && t >= c.start && t <= c.end;
-      const tier = c.isRestDay ? 1 : 0;
+      // A typed IN after the shift end is not an overtime tail (only OUT or untyped logs are): it
+      // yields to a rest-day window but still attributes here when nothing else claims it.
+      const lateIn = !c.isRestDay && log.type === 'IN' && t > c.end;
+      const tier = c.isRestDay ? 1 : lateIn ? 2 : 0;
       const distance = inside ? -1 : Math.min(Math.abs(t - c.start), Math.abs(t - c.end));
       // Candidates are ordered earliest first, so a strict < keeps the earlier shift on ties.
       if (best === null || tier < best.tier || (tier === best.tier && distance < best.distance)) {

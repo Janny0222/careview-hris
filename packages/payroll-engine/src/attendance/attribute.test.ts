@@ -141,6 +141,23 @@ describe('attributeLogs: rest day after an overnight shift', () => {
       expect(r.byDate.get('2026-12-02')).toBeUndefined();
     });
 
+    it('night shift then a worked rest day: a typed IN after the shift end goes to the rest day', () => {
+      const night = GOLDEN_SHIFTS.NIGHT;
+      const typed = (id: string, at: string, type: 'IN' | 'OUT'): AttendanceLog => ({
+        id,
+        at,
+        type,
+        source: 'IMPORT',
+      });
+      const r = attributeLogs(
+        [typed('in', '2026-12-02T09:00:00', 'IN'), typed('out', '2026-12-02T17:00:00', 'OUT')],
+        [night, restShift('2026-12-02')],
+        GOLDEN_POLICY,
+      );
+      expect(ids(r.byDate.get('2026-12-02'))).toEqual(['in', 'out']);
+      expect(r.byDate.get('2026-12-01')).toBeUndefined();
+    });
+
     it('two consecutive day shifts: OUT at 01:00 D+1 goes to D, IN at 07:30 D+1 goes to D+1', () => {
       const r = attributeLogs(
         [log('out', '2026-12-02T01:00:00'), log('in', '2026-12-02T07:30:00')],

@@ -4,7 +4,8 @@ import {
   gapMinutes,
   ndWindows,
   splitNd,
-  subtractInterval,
+  overlapMinutes,
+  removeWithin,
   type Interval,
 } from './metrics.ts';
 import { pairLogs } from './pair.ts';
@@ -99,10 +100,9 @@ function lateBy(diff: number, policy: AttendancePolicy): number {
   return applyRounding(raw, policy.lateRounding);
 }
 
-/** OT candidate minutes: the time worked past `shiftEnd`, if at least one minimum OT block. */
-function otAfter(lastOut: number, shiftEnd: number, policy: AttendancePolicy, eligible: boolean) {
-  const over = lastOut - shiftEnd;
-  return eligible && over > 0 && over >= policy.minOtMinutes ? over : 0;
+/** OT candidate minutes: `over` minutes past the normal span, if at least one minimum OT block. */
+function otMinutes(over: number, policy: AttendancePolicy, eligible: boolean): number {
+  return eligible && over >= Math.max(1, policy.minOtMinutes) ? over : 0;
 }
 
 function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
@@ -117,8 +117,7 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
   // Rest day or unscheduled worked day: no late/undertime, no break deduction.
   if (shift === null || shift.day.isRestDay) {
     const regularMin = Math.min(pairTime, policy.normalDayMinutes);
-    const otCandidateMin =
-      otEligible && pairTime - regularMin >= policy.minOtMinutes ? pairTime - regularMin : 0;
+    const otCandidateMin = otMinutes(pairTime - regularMin, policy, otEligible);
     const split = ndEligible
       ? splitNd(pairs, windows, firstIn + policy.normalDayMinutes)
       : { nd: 0, ndOt: 0 };
@@ -147,28 +146,33 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
   const breakMin = input.declaredBreakMinutes ?? gaps;
   const spans = firstIn <= window.start && lastOut >= window.end;
 
+  // Unpaid break time still to be taken off worked time, on top of the logged gaps (which pair
+  // time already excludes). A declared break replaces the logged gaps, so the gaps count once.
   let deduction = 0;
-  if (spans && unpaid) {
-    deduction =
-      input.declaredBreakMinutes === null
-        ? Math.max(0, scheduledBreak - breakMin)
-        : Math.max(input.declaredBreakMinutes, scheduledBreak);
-  } else if (spans && input.declaredBreakMinutes !== null) {
-    // Paid break: only the declared time beyond the scheduled break is unpaid.
-    deduction = Math.max(0, input.declaredBreakMinutes - scheduledBreak);
+  if (spans) {
+    const declared = input.declaredBreakMinutes;
+    if (declared === null) deduction = unpaid ? Math.max(0, scheduledBreak - gaps) : 0;
+    else {
+      const unpaidTotal = unpaid ? Math.max(declared, scheduledBreak) : declared - scheduledBreak;
+      deduction = Math.max(0, unpaidTotal - gaps);
+    }
   }
   const overbreakMin = Math.max(0, breakMin - scheduledBreak);
   const workedMin = Math.max(0, pairTime - deduction);
 
-  const lateMin = lateBy(firstIn - coreStart, policy);
+  // An unworked unpaid break is never charged as late or undertime.
+  const breakWithin = (a: number, b: number) =>
+    unpaid && b > a ? overlapMinutes(window, { start: a, end: b }) : 0;
+  const lateMin = lateBy(firstIn - coreStart - breakWithin(coreStart, firstIn), policy);
 
   let undertimeRaw: number;
   let shiftEnd: number;
   if (flex) {
-    undertimeRaw = Math.max(0, day.expectedMinutes - workedMin) + Math.max(0, coreEnd - lastOut);
+    undertimeRaw = Math.max(0, day.expectedMinutes - workedMin);
     shiftEnd = firstIn + day.expectedMinutes + (unpaid ? scheduledBreak : 0);
   } else {
-    undertimeRaw = Math.max(0, bounds.end - lastOut) + overbreakMin;
+    undertimeRaw =
+      Math.max(0, bounds.end - lastOut - breakWithin(lastOut, bounds.end)) + overbreakMin;
     shiftEnd = bounds.end;
   }
   const undertimeMin = applyRounding(undertimeRaw, policy.undertimeRounding);
@@ -176,11 +180,9 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
   let nd = 0;
   let ndOt = 0;
   if (ndEligible) {
-    // The assumed (unlogged) unpaid break is not worked time.
-    const covered =
-      deduction > 0
-        ? subtractInterval(pairs, { start: window.start, end: window.start + deduction })
-        : pairs;
+    // The undeducted remainder of the break is not worked time: take it from the covered
+    // part of the assumed window (logged gaps are already outside the pairs).
+    const covered = deduction > 0 ? removeWithin(pairs, window, deduction) : pairs;
     ({ nd, ndOt } = splitNd(covered, windows, shiftEnd));
   }
 
@@ -190,7 +192,7 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
     lateMin,
     undertimeMin,
     breakMin,
-    otCandidateMin: otAfter(lastOut, shiftEnd, policy, otEligible),
+    otCandidateMin: otMinutes(lastOut - shiftEnd, policy, otEligible),
     ndMin: nd,
     ndOtMin: ndOt,
     overbreak: overbreakMin > 0,
@@ -230,9 +232,7 @@ export function processDay(input: ProcessDayInput): DailyAttendanceResult {
     lastOut = paired.pairs[paired.pairs.length - 1]!.out;
     flags.add('PRESENT');
     if (paired.inferred) flags.add('INFERRED_TYPES');
-    if (restDay || shift === null) {
-      if (restDay) flags.add('REST_DAY_WORKED');
-    }
+    if (restDay) flags.add('REST_DAY_WORKED');
     if (metrics.lateMin > 0) flags.add('LATE');
     if (metrics.undertimeMin > 0) flags.add('UNDERTIME');
     if (metrics.overbreak) flags.add('OVERBREAK');
