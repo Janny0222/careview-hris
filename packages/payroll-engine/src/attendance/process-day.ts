@@ -1,0 +1,273 @@
+import { cleanLogs } from './clean.ts';
+import {
+  assumedBreakWindow,
+  gapMinutes,
+  ndWindows,
+  splitNd,
+  subtractInterval,
+  type Interval,
+} from './metrics.ts';
+import { pairLogs } from './pair.ts';
+import { applyRounding } from './round.ts';
+import { shiftBounds } from './attribute.ts';
+import { dateTimeToMinute, toMinute } from './time.ts';
+import type {
+  ApprovedOtInput,
+  AttendanceFlag,
+  AttendanceLog,
+  AttendancePolicy,
+  DailyAttendanceResult,
+  DayResolution,
+  HolidayRef,
+  LeaveInput,
+  ShiftInstance,
+} from './types.ts';
+
+export interface ProcessDayInput {
+  workDate: string;
+  shift: ShiftInstance | null;
+  /** Logs already attributed to this work date (before cleaning). */
+  logs: AttendanceLog[];
+  /** Logs `attributeLogs` found outside every window and assigned to this date for review. */
+  strayLogs: AttendanceLog[];
+  voidedLogIds: string[];
+  holidays: HolidayRef[];
+  /** Format B declared break; replaces the gap-derived break when present. */
+  declaredBreakMinutes: number | null;
+  /** Phase 5 input; unused by the Phase 4 engine. */
+  leave: LeaveInput | null;
+  approvedOt: ApprovedOtInput | null;
+  resolution: DayResolution | null;
+  policy: AttendancePolicy;
+}
+
+const FLAG_ORDER: AttendanceFlag[] = [
+  'PRESENT',
+  'LATE',
+  'UNDERTIME',
+  'OVERBREAK',
+  'INCOMPLETE',
+  'SEQUENCE_ERROR',
+  'NO_LOGS',
+  'INFERRED_TYPES',
+  'STRAY_LOG',
+  'REST_DAY',
+  'REST_DAY_WORKED',
+  'HOLIDAY',
+  'OT_UNAPPROVED',
+  'ABSENT',
+  'EXCUSED',
+  'ACCEPTED',
+  'OT_ACCEPTED',
+];
+
+const RESOLUTION_FLAG = {
+  MARK_ABSENT: 'ABSENT',
+  EXCUSED: 'EXCUSED',
+  ACCEPT_AS_IS: 'ACCEPTED',
+  ACCEPT_UNAPPROVED_OT: 'OT_ACCEPTED',
+} as const satisfies Record<DayResolution['kind'], AttendanceFlag>;
+
+interface Metrics {
+  workedMin: number;
+  regularMin: number;
+  lateMin: number;
+  undertimeMin: number;
+  breakMin: number;
+  otCandidateMin: number;
+  ndMin: number;
+  ndOtMin: number;
+  overbreak: boolean;
+}
+
+const ZERO_METRICS: Metrics = {
+  workedMin: 0,
+  regularMin: 0,
+  lateMin: 0,
+  undertimeMin: 0,
+  breakMin: 0,
+  otCandidateMin: 0,
+  ndMin: 0,
+  ndOtMin: 0,
+  overbreak: false,
+};
+
+function lateBy(diff: number, policy: AttendancePolicy): number {
+  if (diff <= policy.graceMinutes) return 0;
+  const raw = policy.lateMode === 'FROM_START' ? diff : diff - policy.graceMinutes;
+  return applyRounding(raw, policy.lateRounding);
+}
+
+/** OT candidate minutes: the time worked past `shiftEnd`, if at least one minimum OT block. */
+function otAfter(lastOut: number, shiftEnd: number, policy: AttendancePolicy, eligible: boolean) {
+  const over = lastOut - shiftEnd;
+  return eligible && over > 0 && over >= policy.minOtMinutes ? over : 0;
+}
+
+function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
+  const { shift, policy, workDate } = input;
+  const firstIn = pairs[0]!.start;
+  const lastOut = pairs[pairs.length - 1]!.end;
+  const pairTime = pairs.reduce((sum, p) => sum + (p.end - p.start), 0);
+  const windows = ndWindows(workDate, policy.ndStart, policy.ndEnd);
+  const ndEligible = shift?.ndEligible ?? true;
+  const otEligible = shift?.otEligible ?? true;
+
+  // Rest day or unscheduled worked day: no late/undertime, no break deduction.
+  if (shift === null || shift.day.isRestDay) {
+    const regularMin = Math.min(pairTime, policy.normalDayMinutes);
+    const otCandidateMin =
+      otEligible && pairTime - regularMin >= policy.minOtMinutes ? pairTime - regularMin : 0;
+    const split = ndEligible
+      ? splitNd(pairs, windows, firstIn + policy.normalDayMinutes)
+      : { nd: 0, ndOt: 0 };
+    return {
+      ...ZERO_METRICS,
+      workedMin: pairTime,
+      regularMin,
+      otCandidateMin,
+      ndMin: split.nd,
+      ndOtMin: split.ndOt,
+    };
+  }
+
+  const { day } = shift;
+  const flex = day.flexCoreStart !== null && day.flexCoreEnd !== null;
+  const bounds = shiftBounds(shift);
+  const scheduledBreak = day.breakMinutes;
+  const unpaid = !day.breakPaid;
+
+  const coreStart = flex ? dateTimeToMinute(workDate, day.flexCoreStart!) : bounds.start;
+  const coreEnd = flex ? dateTimeToMinute(workDate, day.flexCoreEnd!) : bounds.end;
+  const midpoint = (coreStart + coreEnd) / 2;
+  const window = assumedBreakWindow(workDate, day, midpoint);
+
+  const gaps = gapMinutes(pairs, bounds);
+  const breakMin = input.declaredBreakMinutes ?? gaps;
+  const spans = firstIn <= window.start && lastOut >= window.end;
+
+  let deduction = 0;
+  if (spans && unpaid) {
+    deduction =
+      input.declaredBreakMinutes === null
+        ? Math.max(0, scheduledBreak - breakMin)
+        : Math.max(input.declaredBreakMinutes, scheduledBreak);
+  } else if (spans && input.declaredBreakMinutes !== null) {
+    // Paid break: only the declared time beyond the scheduled break is unpaid.
+    deduction = Math.max(0, input.declaredBreakMinutes - scheduledBreak);
+  }
+  const overbreakMin = Math.max(0, breakMin - scheduledBreak);
+  const workedMin = Math.max(0, pairTime - deduction);
+
+  const lateMin = lateBy(firstIn - coreStart, policy);
+
+  let undertimeRaw: number;
+  let shiftEnd: number;
+  if (flex) {
+    undertimeRaw = Math.max(0, day.expectedMinutes - workedMin) + Math.max(0, coreEnd - lastOut);
+    shiftEnd = firstIn + day.expectedMinutes + (unpaid ? scheduledBreak : 0);
+  } else {
+    undertimeRaw = Math.max(0, bounds.end - lastOut) + overbreakMin;
+    shiftEnd = bounds.end;
+  }
+  const undertimeMin = applyRounding(undertimeRaw, policy.undertimeRounding);
+
+  let nd = 0;
+  let ndOt = 0;
+  if (ndEligible) {
+    // The assumed (unlogged) unpaid break is not worked time.
+    const covered =
+      deduction > 0
+        ? subtractInterval(pairs, { start: window.start, end: window.start + deduction })
+        : pairs;
+    ({ nd, ndOt } = splitNd(covered, windows, shiftEnd));
+  }
+
+  return {
+    workedMin,
+    regularMin: Math.max(0, day.expectedMinutes - lateMin - undertimeMin),
+    lateMin,
+    undertimeMin,
+    breakMin,
+    otCandidateMin: otAfter(lastOut, shiftEnd, policy, otEligible),
+    ndMin: nd,
+    ndOtMin: ndOt,
+    overbreak: overbreakMin > 0,
+  };
+}
+
+/**
+ * Compute one employee's attendance for one work date from attributed logs. Pure and
+ * deterministic: the same input always gives the same output and nothing is mutated.
+ */
+export function processDay(input: ProcessDayInput): DailyAttendanceResult {
+  const { shift, policy, holidays, resolution } = input;
+  const restDay = shift?.day.isRestDay ?? false;
+  const scheduledWorkday = shift !== null && !restDay;
+
+  const { kept, ignored } = cleanLogs(input.logs, input.voidedLogIds, policy);
+  const paired = pairLogs(kept);
+
+  const flags = new Set<AttendanceFlag>();
+  let metrics = ZERO_METRICS;
+  let firstIn: string | null = null;
+  let lastOut: string | null = null;
+
+  if (holidays.length > 0) flags.add('HOLIDAY');
+  if (restDay) flags.add('REST_DAY');
+
+  if (paired.problem !== null) {
+    flags.add(paired.problem);
+  } else if (paired.pairs.length > 0) {
+    const intervals: Interval[] = paired.pairs.map((p) => ({
+      start: toMinute(p.in),
+      end: toMinute(p.out),
+    }));
+    metrics = computeMetrics(input, intervals);
+    firstIn = paired.pairs[0]!.in;
+    lastOut = paired.pairs[paired.pairs.length - 1]!.out;
+    flags.add('PRESENT');
+    if (paired.inferred) flags.add('INFERRED_TYPES');
+    if (restDay || shift === null) {
+      if (restDay) flags.add('REST_DAY_WORKED');
+    }
+    if (metrics.lateMin > 0) flags.add('LATE');
+    if (metrics.undertimeMin > 0) flags.add('UNDERTIME');
+    if (metrics.overbreak) flags.add('OVERBREAK');
+  } else if (scheduledWorkday) {
+    const nonWorking = holidays.some((h) => h.type !== 'SPECIAL_WORKING');
+    if (!nonWorking) flags.add('NO_LOGS');
+  }
+
+  const otApprovedMin = input.approvedOt?.minutes ?? 0;
+  if (metrics.otCandidateMin > 0 && otApprovedMin === 0) flags.add('OT_UNAPPROVED');
+  if (input.strayLogs.length > 0) flags.add('STRAY_LOG');
+
+  let review = paired.problem !== null || flags.has('NO_LOGS') || flags.has('STRAY_LOG');
+  if (resolution !== null) {
+    flags.add(RESOLUTION_FLAG[resolution.kind]);
+    review = false;
+  }
+
+  return {
+    firstIn,
+    lastOut,
+    workedMin: metrics.workedMin,
+    regularMin: metrics.regularMin,
+    lateMin: metrics.lateMin,
+    undertimeMin: metrics.undertimeMin,
+    breakMin: metrics.breakMin,
+    otCandidateMin: metrics.otCandidateMin,
+    otApprovedMin,
+    ndMin: metrics.ndMin,
+    ndOtMin: metrics.ndOtMin,
+    restDay,
+    holidayIds: holidays.map((h) => h.id),
+    flags: FLAG_ORDER.filter((f) => flags.has(f)),
+    status: review ? 'PENDING_REVIEW' : 'OK',
+    pairs: paired.pairs,
+    ignoredLogs: ignored,
+    usedLogIds: kept.map((l) => l.id),
+    policyVersion: policy.version,
+  };
+}
