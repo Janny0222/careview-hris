@@ -86,3 +86,18 @@ describe('attributeLogs', () => {
     expect(logs).toEqual(copy);
   });
 });
+
+describe('attributeLogs: rest day after an overnight shift', () => {
+  it('mid-shift logs stay with the night shift, not the following rest day', () => {
+    const night: ShiftInstance = { ...GOLDEN_SHIFTS.NIGHT, workDate: '2026-11-30' };
+    const logs = [
+      log('l1', '2026-11-30T22:00:00'),
+      log('l2', '2026-12-01T02:00:00'),
+      log('l3', '2026-12-01T03:00:00'),
+      log('l4', '2026-12-01T07:00:00'),
+    ];
+    const r = attributeLogs(logs, [night, GOLDEN_SHIFTS.REST], GOLDEN_POLICY);
+    expect(ids(r.byDate.get('2026-11-30'))).toEqual(['l1', 'l2', 'l3', 'l4']);
+    expect(r.byDate.has('2026-12-01')).toBe(false);
+  });
+});

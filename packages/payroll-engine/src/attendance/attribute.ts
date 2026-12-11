@@ -44,6 +44,7 @@ export function attributeLogs(
         workDate: shift.workDate,
         start: b.start * 60,
         end: b.end * 60,
+        isRestDay: shift.day.isRestDay,
       };
     })
     .sort((a, b) => a.start - b.start || a.workDate.localeCompare(b.workDate));
@@ -59,7 +60,9 @@ export function attributeLogs(
     let best: { workDate: string; distance: number } | null = null;
     for (const c of candidates) {
       if (t < c.start - tolSec || t > c.end + tolSec) continue;
-      const distance = Math.min(Math.abs(t - c.start), Math.abs(t - c.end));
+      // A log inside a workday span belongs to that shift outright (-1 also beats a rest day at 0).
+      const inside = !c.isRestDay && t >= c.start && t <= c.end;
+      const distance = inside ? -1 : Math.min(Math.abs(t - c.start), Math.abs(t - c.end));
       // Candidates are ordered earliest first, so a strict < keeps the earlier shift on ties.
       if (best === null || distance < best.distance) best = { workDate: c.workDate, distance };
     }

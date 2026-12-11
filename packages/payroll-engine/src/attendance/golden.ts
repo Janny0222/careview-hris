@@ -75,6 +75,7 @@ const FLEX_DAY: ShiftDay = {
   endTime: '20:00',
   flexCoreStart: '10:00',
   flexCoreEnd: '15:00',
+  breakStart: null,
 };
 
 const shiftOf = (day: ShiftDay, code: string): ShiftInstance => ({

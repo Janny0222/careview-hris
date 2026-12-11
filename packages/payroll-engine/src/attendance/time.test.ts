@@ -19,6 +19,7 @@ describe('manila time model', () => {
 
   it('refuses an instant without an offset (host timezone would leak in)', () => {
     expect(() => instantToManila('2026-12-01T00:30:00')).toThrow();
+    expect(() => instantToManila('2026-12-01')).toThrow();
   });
 
   it('round-trips minutes and instants', () => {

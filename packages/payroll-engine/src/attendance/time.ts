@@ -91,7 +91,7 @@ export function dateTimeToMinute(date: string, time: string): number {
 
 /** Convert an absolute instant (ISO-8601 with `Z` or an offset) to Manila wall time. */
 export function instantToManila(iso: string): LocalDateTime {
-  if (!/(Z|[+-]\d{2}(?::?\d{2})?)$/i.test(iso)) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}.*(Z|[+-]\d{2}(?::?\d{2})?)$/i.test(iso)) {
     // Without an offset Date.parse would use the host timezone.
     throw new Error(`Instant needs an explicit offset: ${iso}`);
   }
