@@ -21,7 +21,7 @@ import type { RequestMeta } from '../auth/auth.service.ts';
 import { attendanceRecompute } from '../attendance/recompute.ts';
 import { employeesRepository } from '../employees/employees.repository.ts';
 import { periodsService, type PeriodsService } from '../payroll-periods/index.ts';
-import { resolveShifts, shiftKey } from './resolve-shift.ts';
+import { addDays, daysBetween, resolveShifts, shiftKey } from './resolve-shift.ts';
 import type {
   ScheduleAssignmentDto,
   ScheduleDto,
@@ -38,9 +38,6 @@ const staleVersion = () =>
   );
 const invalid = (message: string) => new AppError(400, 'VALIDATION_FAILED', message);
 
-const DAY_MS = 86_400_000;
-const dayNumber = (iso: string) => Math.round(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
-const fromDayNumber = (n: number) => new Date(n * DAY_MS).toISOString().slice(0, 10);
 /** Stands for "no end date" when asking which dates of an open-ended range are locked. */
 const FAR_FUTURE = '9999-12-31';
 
@@ -72,14 +69,14 @@ function changedSegments(
   if (old.from !== next.from) {
     const lo = old.from < next.from ? old.from : next.from;
     const hi = old.from < next.from ? next.from : old.from;
-    out.push({ from: lo, to: fromDayNumber(dayNumber(hi) - 1) });
+    out.push({ from: lo, to: addDays(hi, -1) });
   }
   if (old.to !== next.to) {
     const a = old.to ?? FAR_FUTURE;
     const b = next.to ?? FAR_FUTURE;
     const lo = a < b ? a : b;
     const hi = a < b ? b : a;
-    out.push({ from: fromDayNumber(dayNumber(lo) + 1), to: hi });
+    out.push({ from: addDays(lo, 1), to: hi });
   }
   return out;
 }
@@ -138,15 +135,20 @@ export function createSchedulesService(
     return schedule;
   }
 
-  /** The schedule an assignment points at must exist and be active; the anchor must fit it. */
+  /**
+   * The schedule an assignment points at must exist and fit the anchor. It must be active only when
+   * the assignment is new or moves to it: an assignment on a since-archived schedule can still be
+   * end-dated.
+   */
   async function checkAssignmentSchedule(
     scheduleId: string,
     anchor: string | null,
     t: Transaction,
+    requireActive: boolean,
   ): Promise<void> {
     const schedule = await repo.getSchedule(scheduleId, t);
     if (!schedule) throw notFound('Schedule');
-    if (!schedule.active) {
+    if (requireActive && !schedule.active) {
       throw new AppError(409, 'INVALID_STATE', 'The schedule is archived and cannot be assigned');
     }
     if (schedule.shiftType === 'ROTATING' && !anchor) {
@@ -169,8 +171,8 @@ export function createSchedulesService(
   async function calendar(employeeId: string, q: ResolvedScheduleQuery): Promise<ResolvedDay[]> {
     const shifts = await resolveShifts([employeeId], q.from, q.to);
     const out: ResolvedDay[] = [];
-    for (let n = dayNumber(q.from); n <= dayNumber(q.to); n += 1) {
-      const d = fromDayNumber(n);
+    for (let n = 0; n <= daysBetween(q.from, q.to); n += 1) {
+      const d = addDays(q.from, n);
       out.push({ date: d, shift: shifts.get(shiftKey(employeeId, d)) ?? null });
     }
     return out;
@@ -245,7 +247,10 @@ export function createSchedulesService(
           });
           const span = await repo.assignmentSpan(id, t);
           if (span) {
-            await attendanceRecompute.enqueueForWindow({ ...span, reason: 'schedule.updated' }, t);
+            await attendanceRecompute.enqueueForWindow(
+              { ...span, scheduleId: id, reason: 'schedule.updated' },
+              t,
+            );
           }
           return after;
         });
@@ -286,10 +291,21 @@ export function createSchedulesService(
       const validTo = input.validTo ?? null;
       try {
         return await sequelize.transaction(async (t) => {
-          if (!(await repo.targetExists(input.targetType, input.targetId, t))) {
-            throw notFound('Assignment target');
+          const target = await repo.targetState(input.targetType, input.targetId, t);
+          if (!target) throw notFound('Assignment target');
+          if (target.archived) {
+            throw new AppError(
+              409,
+              'INVALID_STATE',
+              'The target is archived and cannot be assigned',
+            );
           }
-          await checkAssignmentSchedule(input.scheduleId, input.rotationAnchorDate ?? null, t);
+          await checkAssignmentSchedule(
+            input.scheduleId,
+            input.rotationAnchorDate ?? null,
+            t,
+            true,
+          );
           if (input.targetType === 'EMPLOYEE')
             await assertRangeUnlocked(input.validFrom, validTo, t);
           const id = await repo.insertAssignment(
@@ -351,7 +367,12 @@ export function createSchedulesService(
           if (next.validTo !== null && next.validTo < next.validFrom) {
             throw invalid('validTo must not be before validFrom');
           }
-          await checkAssignmentSchedule(next.scheduleId, next.rotationAnchorDate, t);
+          await checkAssignmentSchedule(
+            next.scheduleId,
+            next.rotationAnchorDate,
+            t,
+            next.scheduleId !== before.scheduleId,
+          );
 
           const oldRange = { from: before.validFrom, to: before.validTo };
           const newRange = { from: next.validFrom, to: next.validTo };
@@ -446,7 +467,7 @@ export function createSchedulesService(
     ): Promise<ScheduleOverrideDto> {
       try {
         return await sequelize.transaction(async (t) => {
-          if (!(await repo.targetExists('EMPLOYEE', input.employeeId, t))) {
+          if (!(await repo.targetState('EMPLOYEE', input.employeeId, t))) {
             throw notFound('Employee');
           }
           await periods.assertUnlocked([input.workDate], t);

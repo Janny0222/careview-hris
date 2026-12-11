@@ -32,7 +32,13 @@ const schedule = (
   rotationLengthDays,
   otEligible: true,
   ndEligible: id === 'night',
-  days: new Map(days),
+  days: new Map([
+    ...Array.from({ length: rotationLengthDays ?? 7 }, (_, i): [number, ShiftDay] => [
+      i + 1,
+      REST_SHIFT_DAY,
+    ]),
+    ...days,
+  ]),
 });
 
 const EMP = 'emp-1';
@@ -146,6 +152,9 @@ describe('resolveFromData', () => {
     const r = resolveFromData(moved, [EMP], '2026-12-07', '2026-12-14');
     expect(r.get(shiftKey(EMP, '2026-12-07'))?.scheduleCode).toBe('DEPT');
     expect(r.get(shiftKey(EMP, '2026-12-14'))?.scheduleCode).toBe('BRANCH');
+    // The boundary: Dec 9 is the last day in d1, Dec 10 the first in d2 (no schedule for d2).
+    expect(r.get(shiftKey(EMP, '2026-12-09'))?.scheduleCode).toBe('DEPT');
+    expect(r.get(shiftKey(EMP, '2026-12-10'))?.scheduleCode).toBe('BRANCH');
   });
 
   it('lets an override beat the assignment and inherits its eligibility', () => {
@@ -232,6 +241,14 @@ describe('resolveFromData', () => {
     expect(r.get(shiftKey(EMP, '2026-12-12'))!.day.isRestDay).toBe(true);
     expect(r.get(shiftKey(EMP, '2026-12-09'))!.day.isRestDay).toBe(true);
     expect(start('2026-12-08')).toBe('14:00');
+  });
+
+  it('throws when a stored schedule is missing a day key instead of guessing a rest day', () => {
+    const broken: ResolutionData = {
+      ...data,
+      schedules: new Map([['own', { ...schedule('own', 'FIXED', []), days: new Map([[1, day]]) }]]),
+    };
+    expect(() => resolveFromData(broken, [EMP], '2026-12-08', '2026-12-08')).toThrow(/no day 2/);
   });
 
   it('returns an empty map for an empty request or a reversed range', () => {

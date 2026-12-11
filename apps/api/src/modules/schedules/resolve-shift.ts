@@ -1,5 +1,5 @@
 import type { ScheduleTargetType, ShiftType } from '@careview/shared';
-import type { ShiftDay, ShiftInstance } from '@careview/payroll-engine';
+import { addDays, isoWeekday, type ShiftDay, type ShiftInstance } from '@careview/payroll-engine';
 import { QueryTypes, type Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 
@@ -11,25 +11,22 @@ import { sequelize } from '../../db/sequelize.ts';
  *      date, from `employment_history`);
  *   3. no assignment and no override: no shift (null) and the engine flags NO_SCHEDULE.
  * FIXED and FLEXIBLE schedules pick the day by ISO weekday (Mon = 1 .. Sun = 7); ROTATING ones
- * by the positive modulo of the days since the assignment's anchor date. A day the schedule does
- * not list is a rest day. An override has no OT/ND flags of its own: it inherits them from the
+ * by the positive modulo of the days since the assignment's anchor date. Every schedule lists all its
+ * day keys (validated on write); a missing one throws. An override has no OT/ND flags of its own: it inherits them from the
  * schedule the assignment would have given that date (both true when there is none).
  */
 
 const DAY_MS = 86_400_000;
 
-// Plain calendar-date arithmetic on `YYYY-MM-DD` strings (UTC midnight), never a Manila instant.
-const dayNumber = (iso: string): number => Math.round(Date.parse(`${iso}T00:00:00Z`) / DAY_MS);
-const fromDayNumber = (n: number): string => new Date(n * DAY_MS).toISOString().slice(0, 10);
+/** Calendar days from `from` to `to` (negative when `to` is earlier); no instants involved. */
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 
-/** ISO weekday of a calendar date: Monday 1 .. Sunday 7. */
-export function isoWeekday(iso: string): number {
-  return ((((dayNumber(iso) + 3) % 7) + 7) % 7) + 1;
-}
+export { addDays, isoWeekday };
 
 /** Rotation day (1..length) of `date`; dates before the anchor wrap around (positive modulo). */
 export function rotationDayKey(anchorDate: string, length: number, date: string): number {
-  const diff = dayNumber(date) - dayNumber(anchorDate);
+  const diff = daysBetween(anchorDate, date);
   return (((diff % length) + length) % length) + 1;
 }
 
@@ -94,6 +91,16 @@ export interface ResolutionData {
 const covers = (r: { validFrom: string; validTo: string | null }, d: string): boolean =>
   r.validFrom <= d && (r.validTo === null || r.validTo >= d);
 
+/**
+ * A schedule lists every day key explicitly (validated on write), so a missing key means the
+ * stored data broke that invariant: fail loudly instead of guessing a rest day.
+ */
+function scheduleDay(schedule: ResolutionSchedule, dayKey: number): ShiftDay {
+  const day = schedule.days.get(dayKey);
+  if (!day) throw new Error(`Schedule ${schedule.code} has no day ${dayKey} (incomplete day set)`);
+  return day;
+}
+
 /** Pure resolution: no I/O, so the rules are testable without a database. */
 export function resolveFromData(
   data: ResolutionData,
@@ -126,12 +133,11 @@ export function resolveFromData(
   ): ResolutionAssignment | undefined =>
     assignmentsByTarget.get(`${type}|${id}`)?.find((a) => covers(a, d));
 
-  const first = dayNumber(from);
-  const last = dayNumber(to);
+  const span = daysBetween(from, to);
   for (const employeeId of employeeIds) {
     const employment = employmentByEmployee.get(employeeId) ?? [];
-    for (let n = first; n <= last; n += 1) {
-      const workDate = fromDayNumber(n);
+    for (let n = 0; n <= span; n += 1) {
+      const workDate = addDays(from, n);
       const job = employment.find((e) => covers(e, workDate));
       const assignment =
         assignmentFor('EMPLOYEE', employeeId, workDate) ??
@@ -167,7 +173,7 @@ export function resolveFromData(
         scheduleId: schedule.id,
         scheduleCode: schedule.code,
         source: 'ASSIGNMENT',
-        day: schedule.days.get(dayKey) ?? REST_SHIFT_DAY,
+        day: scheduleDay(schedule, dayKey),
         otEligible: schedule.otEligible,
         ndEligible: schedule.ndEligible,
       });

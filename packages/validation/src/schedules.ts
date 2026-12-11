@@ -71,7 +71,7 @@ export type ScheduleDayInput = z.infer<typeof scheduleDaySchema>;
 
 /**
  * Problems with a schedule's day set. FIXED and FLEXIBLE use ISO weekdays 1-7; ROTATING uses
- * 1..rotationLengthDays. Flexible core hours are only for FLEXIBLE. Days not listed are rest days.
+ * 1..rotationLengthDays. Flexible core hours are only for FLEXIBLE. Every day key must be listed exactly once (rest days explicitly).
  */
 export function scheduleDaysIssues(
   shiftType: ShiftType,
@@ -89,6 +89,9 @@ export function scheduleDaysIssues(
     if (shiftType !== 'FLEXIBLE' && (d.flexCoreStart || d.flexCoreEnd)) {
       issues.push(`Day ${d.dayKey}: core hours are only for flexible schedules`);
     }
+  }
+  for (let k = 1; k <= maxKey; k += 1) {
+    if (!seen.has(k)) issues.push(`Day ${k} is missing: list every day, rest days included`);
   }
   return issues;
 }

@@ -389,7 +389,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     docs: {
       summary: 'Create a work schedule with its days',
       description:
-        'FIXED and FLEXIBLE use ISO weekdays 1-7 as dayKey; ROTATING uses 1..rotationLengthDays. Days not listed are rest days. 409 CONFLICT when the code is in use.',
+        'FIXED and FLEXIBLE use ISO weekdays 1-7 as dayKey; ROTATING uses 1..rotationLengthDays. Every day key must be listed exactly once, rest days included (explicit isRestDay). 409 CONFLICT when the code is in use.',
       body: createScheduleSchema,
       status: 201,
     },

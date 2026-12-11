@@ -282,15 +282,18 @@ export const schedulesRepository = {
     });
   },
 
-  /** Whether the employee, department or branch exists. */
-  async targetExists(type: ScheduleTargetType, id: string, t?: Transaction): Promise<boolean> {
+  /** Whether the employee, department or branch exists and whether it is archived. */
+  async targetState(
+    type: ScheduleTargetType,
+    id: string,
+    t?: Transaction,
+  ): Promise<{ archived: boolean } | null> {
     const table = { EMPLOYEE: 'employees', DEPARTMENT: 'departments', BRANCH: 'branches' }[type];
-    const rows = await sequelize.query(`SELECT 1 FROM ${table} WHERE id = :id`, {
-      replacements: { id },
-      type: QueryTypes.SELECT,
-      ...tx(t),
-    });
-    return rows.length > 0;
+    const rows = await sequelize.query<{ archived: boolean }>(
+      `SELECT archived_at IS NOT NULL AS archived FROM ${table} WHERE id = :id`,
+      { replacements: { id }, type: QueryTypes.SELECT, ...tx(t) },
+    );
+    return rows[0] ?? null;
   },
 
   // ---- overrides -------------------------------------------------------------------------

@@ -11,10 +11,15 @@ export interface RecomputeWindow {
   from: string;
   /** `YYYY-MM-DD`, inclusive; `null` is open-ended. */
   to: string | null;
+  /*
+   * Scope: exactly one of `employeeIds`, `target` or `scheduleId` is set.
+   */
   /** Limits the window to these employees. */
   employeeIds?: string[];
   /** Limits the window to everyone a department or branch assignment reaches. */
   target?: { type: ScheduleTargetType; id: string };
+  /** Every employee whose shift in the window resolves to this schedule (a schedule edit). */
+  scheduleId?: string;
   /** Why (the audited action name, for the job log). */
   reason: string;
 }

@@ -58,7 +58,10 @@ function normalizeJson(value: unknown): unknown {
   return JSON.parse(JSON.stringify(redact(value))) as unknown;
 }
 
-export function createAuditService(db: Sequelize, repo: AuditRepository = createAuditRepository(db)) {
+export function createAuditService(
+  db: Sequelize,
+  repo: AuditRepository = createAuditRepository(db),
+) {
   async function write(entry: AuditEntry, transaction: Transaction): Promise<void> {
     // Date has ms precision, so the ISO string we hash survives the timestamptz round trip.
     const occurredAt = new Date();

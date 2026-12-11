@@ -50,7 +50,9 @@ export function createAuditRepository(sequelize: Sequelize) {
   return {
     /** Serializes chain writers; released when the transaction ends. */
     async lockChain(transaction: Transaction): Promise<void> {
-      await sequelize.query("SELECT pg_advisory_xact_lock(hashtext('audit_chain'))", { transaction });
+      await sequelize.query("SELECT pg_advisory_xact_lock(hashtext('audit_chain'))", {
+        transaction,
+      });
     },
 
     async lastHash(transaction: Transaction): Promise<string | null> {
