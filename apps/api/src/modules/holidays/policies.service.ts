@@ -86,7 +86,9 @@ export function createPoliciesService(
     /** The policy in force on `date`. The seeded v1 starts 2000-01-01, so a gap is a data error. */
     async forDate(date: string): Promise<AttendancePolicy> {
       const [row] = await repo.activeInRange(date, date);
-      if (!row) throw new Error(`No active attendance policy covers ${date}`);
+      if (!row) {
+        throw new AppError(422, 'NO_ACTIVE_POLICY', `No active attendance policy covers ${date}`);
+      }
       return toEnginePolicy(row);
     },
 
@@ -131,6 +133,9 @@ export function createPoliciesService(
             );
           }
           const { rowVersion, ...changes } = input;
+          if ((changes.ndStart ?? before.ndStart) === (changes.ndEnd ?? before.ndEnd)) {
+            throw invalid('ndStart and ndEnd must differ');
+          }
           const validFrom = changes.validFrom ?? before.validFrom;
           const validTo = changes.validTo === undefined ? before.validTo : changes.validTo;
           if (validTo !== null && validTo < validFrom) {
@@ -167,15 +172,23 @@ export function createPoliciesService(
           if (before.active) {
             throw new AppError(409, 'INVALID_STATE', 'The policy version is already active');
           }
-          const closedVersion =
+          // A bounded activation never closes anything (it would leave a gap after its end), so one
+          // inside an open-ended active version is 409 POLICY_OVERLAP from the exclusion constraint.
+          const closed =
             before.validTo === null
               ? await repo.closeOpenEnded(before.validFrom, actorId, t)
               : null;
           const after = await repo.activate(id, actorId, t);
           await record('attendance_policy.activated', id, actorId, meta, t, {
             before,
-            after: { ...after, closedVersion },
+            after: { ...after, closedVersion: closed?.version ?? null },
           });
+          if (closed) {
+            await record('attendance_policy.closed', closed.id, actorId, meta, t, {
+              after: { version: closed.version, validTo: closed.validTo },
+              reason: `closed by activation of version ${after.version}`,
+            });
+          }
           await attendanceRecompute.enqueueForWindow(
             {
               from: after.validFrom,

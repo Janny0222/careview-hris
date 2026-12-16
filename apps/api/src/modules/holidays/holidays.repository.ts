@@ -10,6 +10,13 @@ import type {
 
 type Row = Record<string, unknown>;
 
+/** The previous open-ended version an activation closed. */
+export interface ClosedVersion {
+  id: string;
+  version: number;
+  validTo: string;
+}
+
 const tx = (transaction?: Transaction) => (transaction ? { transaction } : {});
 const lockClause = (lock: boolean) => (lock ? ' FOR UPDATE' : '');
 const day = (col: string) => `to_char(${col}, 'YYYY-MM-DD')`;
@@ -291,15 +298,19 @@ export const policiesRepository = {
    * Closes the activated, open-ended version that starts before `validFrom` so the new one can
    * take over (`valid_to = validFrom - 1`). Returns the version closed, if any.
    */
-  async closeOpenEnded(validFrom: string, actorId: string, t: Transaction): Promise<number | null> {
-    const rows = await sequelize.query<{ version: number }>(
+  async closeOpenEnded(
+    validFrom: string,
+    actorId: string,
+    t: Transaction,
+  ): Promise<ClosedVersion | null> {
+    const rows = await sequelize.query<ClosedVersion>(
       `UPDATE attendance_policies SET valid_to = CAST(:validFrom AS date) - 1,
          row_version = row_version + 1, updated_at = now(), updated_by = :actorId
        WHERE activated_at IS NOT NULL AND valid_to IS NULL AND valid_from < CAST(:validFrom AS date)
-       RETURNING version`,
+       RETURNING id, version, to_char(valid_to, 'YYYY-MM-DD') AS "validTo"`,
       { replacements: { validFrom, actorId }, type: QueryTypes.SELECT, transaction: t },
     );
-    return rows[0]?.version ?? null;
+    return rows[0] ?? null;
   },
 
   async activate(id: string, actorId: string, t: Transaction): Promise<PolicyDto> {
@@ -330,7 +341,7 @@ export type PoliciesRepository = typeof policiesRepository;
 
 const RULE_SELECT = `id, version, status, ${day('valid_from')} AS "validFrom",
   ${day('valid_to')} AS "validTo", rules, source_reference AS "sourceReference",
-  created_by AS "createdBy", activated_by AS "activatedBy", activated_at AS "activatedAtRaw",
+  created_by AS "createdBy", editor_ids AS "editorIds", activated_by AS "activatedBy", activated_at AS "activatedAtRaw",
   row_version AS "rowVersion"`;
 
 function toRule(row: Row): PayRuleDto {
@@ -379,9 +390,11 @@ export const payRulesRepository = {
   async insert(values: PayRuleFields, actorId: string, t: Transaction): Promise<PayRuleDto> {
     const rows = await sequelize.query<Row>(
       `INSERT INTO holiday_pay_rules
-         (version, status, valid_from, valid_to, rules, source_reference, created_by, updated_by)
+         (version, status, valid_from, valid_to, rules, source_reference, created_by, updated_by,
+          editor_ids)
        VALUES ((SELECT coalesce(max(version), 0) + 1 FROM holiday_pay_rules), 'DRAFT', :validFrom,
-          :validTo, CAST(:rules AS jsonb), :sourceReference, :actorId, :actorId)
+          :validTo, CAST(:rules AS jsonb), :sourceReference, :actorId, :actorId,
+          ARRAY[CAST(:actorId AS uuid)])
        RETURNING ${RULE_SELECT}`,
       {
         replacements: { ...values, rules: JSON.stringify(values.rules), actorId },
@@ -404,7 +417,9 @@ export const payRulesRepository = {
     const sets = setList(RULE_COLUMNS, changes, params, ['rules']);
     const rows = await sequelize.query<Row>(
       `UPDATE holiday_pay_rules SET ${sets.join(', ')}, row_version = row_version + 1,
-         updated_at = now(), updated_by = :actorId
+         updated_at = now(), updated_by = :actorId,
+         editor_ids = CASE WHEN CAST(:actorId AS uuid) = ANY(editor_ids) THEN editor_ids
+           ELSE array_append(editor_ids, CAST(:actorId AS uuid)) END
        WHERE id = :id AND row_version = :version AND status = 'DRAFT'
        RETURNING ${RULE_SELECT}`,
       { replacements: params, type: QueryTypes.SELECT, transaction: t },
@@ -413,15 +428,19 @@ export const payRulesRepository = {
   },
 
   /** Closes the ACTIVE open-ended version that starts before `validFrom`. */
-  async closeOpenEnded(validFrom: string, actorId: string, t: Transaction): Promise<number | null> {
-    const rows = await sequelize.query<{ version: number }>(
+  async closeOpenEnded(
+    validFrom: string,
+    actorId: string,
+    t: Transaction,
+  ): Promise<ClosedVersion | null> {
+    const rows = await sequelize.query<ClosedVersion>(
       `UPDATE holiday_pay_rules SET valid_to = CAST(:validFrom AS date) - 1,
          row_version = row_version + 1, updated_at = now(), updated_by = :actorId
        WHERE status = 'ACTIVE' AND valid_to IS NULL AND valid_from < CAST(:validFrom AS date)
-       RETURNING version`,
+       RETURNING id, version, to_char(valid_to, 'YYYY-MM-DD') AS "validTo"`,
       { replacements: { validFrom, actorId }, type: QueryTypes.SELECT, transaction: t },
     );
-    return rows[0]?.version ?? null;
+    return rows[0] ?? null;
   },
 
   async activate(

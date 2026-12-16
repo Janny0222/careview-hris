@@ -27,6 +27,7 @@ export const ERROR_CODES = [
   'SCHEDULE_OVERLAP',
   'POLICY_OVERLAP',
   'SAME_AUTHOR',
+  'NO_ACTIVE_POLICY',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

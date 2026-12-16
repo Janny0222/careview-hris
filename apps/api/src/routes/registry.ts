@@ -634,7 +634,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     docs: {
       summary: 'Activate an attendance policy version',
       description:
-        'An open-ended version closes the previous open-ended one the day before its validFrom. 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE when already active. Recomputes unlocked daily records in its dates.',
+        'An open-ended version closes the previous open-ended one the day before its validFrom (audited as attendance_policy.closed). A bounded version never closes anything, so inside an open-ended active version it is 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE when already active. Recomputes unlocked daily records in its dates.',
       params: idParam,
       body: activatePolicySchema,
     },
@@ -685,7 +685,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     docs: {
       summary: 'Activate a DRAFT holiday pay rule (maker-checker)',
       description:
-        '409 SAME_AUTHOR when the caller created the draft; 409 POLICY_OVERLAP when the dates overlap another active version; 409 INVALID_STATE unless DRAFT. sourceReference confirms the issuance the multipliers were validated against.',
+        '409 SAME_AUTHOR when the caller created or edited the draft; 409 POLICY_OVERLAP when the dates overlap another active version (a bounded version cannot sit inside an open-ended active one); 409 INVALID_STATE unless DRAFT. 400 unless verifiedAgainstSource is true and sourceReference is a new reference (10+ characters, not the NOT VALIDATED marker). The old and new reference are audited.',
       params: idParam,
       body: activatePayRuleSchema,
     },

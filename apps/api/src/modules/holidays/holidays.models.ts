@@ -66,6 +66,8 @@ export interface PayRuleDto {
   rules: HolidayPayRules;
   sourceReference: string;
   createdBy: string | null;
+  /** Everyone who created or edited the draft; none of them may activate it. */
+  editorIds: string[];
   activatedBy: string | null;
   activatedAt: string | null;
   rowVersion: number;

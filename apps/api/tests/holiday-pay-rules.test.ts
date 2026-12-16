@@ -9,6 +9,7 @@ import { resetAttendanceConfig, resetDb, testSequelize } from './setup/db.ts';
 let app: Express;
 let maker: Actor;
 let checker: Actor;
+let third: Actor;
 
 const DAY_TYPES = [
   'ORDINARY',
@@ -35,7 +36,10 @@ const body = (over: Record<string, unknown> = {}) => ({
 const create = (over: Record<string, unknown> = {}, actor = maker) =>
   call(app, actor, 'POST', '/api/v1/holiday-pay-rules', body(over));
 const activate = (id: string, actor = checker, sourceReference = 'DEMO advisory (verified)') =>
-  call(app, actor, 'POST', `/api/v1/holiday-pay-rules/${id}/activate`, { sourceReference });
+  call(app, actor, 'POST', `/api/v1/holiday-pay-rules/${id}/activate`, {
+    sourceReference,
+    verifiedAgainstSource: true,
+  });
 
 async function auditRows(action: string): Promise<Record<string, unknown>[]> {
   const [rows] = await testSequelize.query(
@@ -51,6 +55,7 @@ beforeAll(async () => {
   app = createApp();
   maker = await actorWith(['SUPER_ADMIN']);
   checker = await actorWith(['SUPER_ADMIN']);
+  third = await actorWith(['SUPER_ADMIN']);
 });
 
 beforeEach(async () => {
@@ -141,13 +146,74 @@ describe('maker-checker', () => {
       { correlationId: 't' },
     );
     await expect(
-      payRulesService.activate(draft.id, maker.id, { sourceReference: 'x' }),
+      payRulesService.activate(draft.id, maker.id, {
+        sourceReference: 'DEMO advisory (verified)',
+        verifiedAgainstSource: true,
+      }),
     ).rejects.toMatchObject({ status: 409, code: 'SAME_AUTHOR' });
 
     const seed = (await payRulesService.list('DRAFT')).find((r) => r.version === 1)!;
     const res = await activate(seed.id, maker);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.record).toMatchObject({ status: 'ACTIVE', activatedBy: maker.id });
+  });
+
+  it('an editor cannot activate: edit-then-self-activate, and A creates / B edits / A activates', async () => {
+    // The seeded draft has no author, but whoever edits it becomes one.
+    const seed = (await payRulesService.list('DRAFT')).find((r) => r.version === 1)!;
+    const edit = await call(app, maker, 'PATCH', `/api/v1/holiday-pay-rules/${seed.id}`, {
+      rules: rules(),
+      rowVersion: seed.rowVersion,
+    });
+    expect(edit.status, JSON.stringify(edit.body)).toBe(200);
+    expect(edit.body.record.editorIds).toEqual([maker.id]);
+    const self = await activate(seed.id, maker);
+    expect(self.status).toBe(409);
+    expect(self.body.error.code).toBe('SAME_AUTHOR');
+
+    const draft = (await create()).body.record; // maker creates
+    expect(draft.editorIds).toEqual([maker.id]);
+    const bEdit = await call(app, checker, 'PATCH', `/api/v1/holiday-pay-rules/${draft.id}`, {
+      sourceReference: 'DEMO advisory 2027-03',
+      rowVersion: 1,
+    });
+    expect(bEdit.body.record.editorIds).toEqual([maker.id, checker.id]);
+    expect((await activate(draft.id, maker)).body.error.code).toBe('SAME_AUTHOR');
+    expect((await activate(draft.id, checker)).body.error.code).toBe('SAME_AUTHOR');
+    const ok = await activate(draft.id, third);
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.record.activatedBy).toBe(third.id);
+  });
+
+  it('activation needs a new source reference and the verification flag', async () => {
+    const seed = (await payRulesService.list('DRAFT')).find((r) => r.version === 1)!;
+    const url = `/api/v1/holiday-pay-rules/${seed.id}/activate`;
+    const bad = async (b: object) => (await call(app, checker, 'POST', url, b)).status;
+    // The unchanged marker text, in any case, is refused.
+    expect(await bad({ sourceReference: seed.sourceReference, verifiedAgainstSource: true })).toBe(
+      400,
+    );
+    expect(
+      await bad({ sourceReference: 'checked - not validated yet', verifiedAgainstSource: true }),
+    ).toBe(400);
+    expect(await bad({ sourceReference: 'Short', verifiedAgainstSource: true })).toBe(400);
+    expect(await bad({ sourceReference: 'DEMO advisory (verified)' })).toBe(400);
+    expect(
+      await bad({ sourceReference: 'DEMO advisory (verified)', verifiedAgainstSource: false }),
+    ).toBe(400);
+    expect((await payRulesService.get(seed.id)).status).toBe('DRAFT');
+    // The service refuses the same, and a source equal to the stored one.
+    await expect(
+      payRulesService.activate(seed.id, checker.id, {
+        sourceReference: seed.sourceReference,
+        verifiedAgainstSource: true,
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    const ok = await activate(seed.id, checker);
+    expect(ok.status).toBe(200);
+    const audit = (await auditRows('holiday_pay_rule.activated'))[0]!;
+    expect(audit.reason).toContain('NOT VALIDATED');
+    expect(audit.reason).toContain('DEMO advisory (verified)');
   });
 
   it('activation needs holiday_pay_rule:activate, not just read', async () => {
@@ -211,6 +277,7 @@ describe('versions', () => {
     const retired = await call(app, maker, 'POST', `/api/v1/holiday-pay-rules/${next.id}/retire`, {
       reason: 'Superseded by advisory',
     });
+    expect(await auditRows('holiday_pay_rule.closed')).toHaveLength(1);
     expect(retired.status, JSON.stringify(retired.body)).toBe(200);
     expect(retired.body.record.status).toBe('RETIRED');
     expect(await auditRows('holiday_pay_rule.retired')).toHaveLength(1);

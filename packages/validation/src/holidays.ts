@@ -113,7 +113,14 @@ const rangeOk = (v: { validFrom?: string | undefined; validTo?: string | null | 
   v.validFrom === undefined || v.validTo == null || v.validTo >= v.validFrom;
 const rangeMessage = { message: 'validTo must not be before validFrom', path: ['validTo'] };
 
-export const createPolicySchema = z.strictObject(policyShape).refine(rangeOk, rangeMessage);
+const ndOk = (v: { ndStart?: string | undefined; ndEnd?: string | undefined }) =>
+  v.ndStart === undefined || v.ndEnd === undefined || v.ndStart !== v.ndEnd;
+const ndMessage = { message: 'ndStart and ndEnd must differ', path: ['ndEnd'] };
+
+export const createPolicySchema = z
+  .strictObject(policyShape)
+  .refine(rangeOk, rangeMessage)
+  .refine(ndOk, ndMessage);
 export type CreatePolicyInput = z.infer<typeof createPolicySchema>;
 
 /** Only a version that is not yet active can be edited. */
@@ -122,7 +129,8 @@ export const updatePolicySchema = z
   .partial()
   .extend({ rowVersion })
   .refine((v) => Object.keys(v).some((k) => k !== 'rowVersion'), { message: 'Nothing to update' })
-  .refine(rangeOk, rangeMessage);
+  .refine(rangeOk, rangeMessage)
+  .refine(ndOk, ndMessage);
 export type UpdatePolicyInput = z.infer<typeof updatePolicySchema>;
 
 export const activatePolicySchema = z.strictObject({ rowVersion: rowVersion.optional() });
@@ -184,7 +192,13 @@ export type UpdatePayRuleInput = z.infer<typeof updatePayRuleSchema>;
 
 /** The checker confirms the source they validated the multipliers against. */
 export const activatePayRuleSchema = z.strictObject({
-  sourceReference: text(500),
+  /** The issuance the checker validated against: new text, never the NOT VALIDATED marker. */
+  sourceReference: text(500)
+    .min(10)
+    .refine((v) => !/not validated/i.test(v), {
+      message: 'The source reference must not say NOT VALIDATED',
+    }),
+  verifiedAgainstSource: z.literal(true),
   rowVersion: rowVersion.optional(),
 });
 export type ActivatePayRuleInput = z.infer<typeof activatePayRuleSchema>;

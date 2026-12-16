@@ -102,9 +102,10 @@ describe('seeded policy v1', () => {
       ndEnd: '06:00',
       normalDayMinutes: 480,
     });
-    await expect(policiesService.forDate('1999-12-31')).rejects.toThrow(
-      /No active attendance policy/,
-    );
+    await expect(policiesService.forDate('1999-12-31')).rejects.toMatchObject({
+      status: 422,
+      code: 'NO_ACTIVE_POLICY',
+    });
   });
 
   it('seeding is idempotent', async () => {
@@ -193,6 +194,9 @@ describe('versions', () => {
     const activated = await auditRows('attendance_policy.activated');
     expect(activated).toHaveLength(1);
     expect(JSON.stringify(activated[0]!.after)).toContain('"closedVersion":1');
+    const closed = await auditRows('attendance_policy.closed');
+    expect(closed).toHaveLength(1);
+    expect(JSON.stringify(closed[0]!.after)).toContain('2026-12-31');
   });
 
   it('refuses to edit or re-activate an active version', async () => {
@@ -261,6 +265,7 @@ describe('validation and access', () => {
     ['rounding block without direction', { undertimeRounding: { mode: 'BLOCK', minutes: 5 } }],
     ['exact rounding with extras', { lateRounding: { mode: 'EXACT', minutes: 5 } }],
     ['bad ND time', { ndStart: '25:00' }],
+    ['equal ND start and end', { ndStart: '22:00', ndEnd: '22:00' }],
     ['validTo before validFrom', { validTo: '2026-12-31' }],
     ['unknown field', { surprise: 1 }],
   ])('rejects %s', async (_name, over) => {

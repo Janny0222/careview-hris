@@ -105,14 +105,18 @@ export function createPayRulesService(
     },
 
     /**
-     * Activates a DRAFT: `409 SAME_AUTHOR` when the actor created it, `409 POLICY_OVERLAP` when its
-     * dates overlap an ACTIVE version. An open-ended activation closes the previous open-ended
+     * Activates a DRAFT: `409 SAME_AUTHOR` when the actor created or edited it, `409 POLICY_OVERLAP` when its
+     * dates overlap an ACTIVE version (a bounded activation never closes anything, so it cannot sit
+     * inside an open-ended active version: that avoids gaps after its end). An open-ended activation closes the previous open-ended
      * ACTIVE version the day before. The checker confirms the source reference.
      */
     async activate(
       id: string,
       actorId: string,
-      input: Pick<ActivatePayRuleInput, 'sourceReference'> & { rowVersion?: number | undefined },
+      input: Pick<ActivatePayRuleInput, 'sourceReference'> & {
+        verifiedAgainstSource?: boolean | undefined;
+        rowVersion?: number | undefined;
+      },
       meta: RequestMeta = { correlationId: 'service' },
     ): Promise<PayRuleDto> {
       try {
@@ -120,25 +124,43 @@ export function createPayRulesService(
           const before = await repo.get(id, t, true);
           if (!before) throw notFound('Holiday pay rule');
           if (before.status !== 'DRAFT') throw notDraft();
-          if (before.createdBy !== null && before.createdBy === actorId) {
+          if (before.createdBy === actorId || before.editorIds.includes(actorId)) {
             throw new AppError(
               409,
               'SAME_AUTHOR',
-              'A holiday pay rule must be activated by someone other than its author',
+              'A holiday pay rule must be activated by someone who neither created nor edited it',
             );
           }
           if (input.rowVersion !== undefined && input.rowVersion !== before.rowVersion) {
             throw staleVersion();
           }
-          const closedVersion =
+          // The service is callable without the route's schema: re-check the confirmation here.
+          if (
+            input.verifiedAgainstSource !== true ||
+            input.sourceReference.trim().length < 10 ||
+            /not validated/i.test(input.sourceReference) ||
+            input.sourceReference.trim() === before.sourceReference.trim()
+          ) {
+            throw invalid(
+              'Activation needs a new source reference (10+ characters, not the NOT VALIDATED marker) and verifiedAgainstSource: true',
+            );
+          }
+          const closed =
             before.validTo === null
               ? await repo.closeOpenEnded(before.validFrom, actorId, t)
               : null;
           const after = await repo.activate(id, input.sourceReference, actorId, t);
           await record('holiday_pay_rule.activated', id, actorId, meta, t, {
             before,
-            after: { ...after, closedVersion },
+            after: { ...after, closedVersion: closed?.version ?? null },
+            reason: `source reference changed from '${before.sourceReference}' to '${after.sourceReference}'`,
           });
+          if (closed) {
+            await record('holiday_pay_rule.closed', closed.id, actorId, meta, t, {
+              after: { version: closed.version, validTo: closed.validTo },
+              reason: `closed by activation of version ${after.version}`,
+            });
+          }
           return after;
         });
       } catch (err) {
