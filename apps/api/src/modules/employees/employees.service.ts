@@ -26,6 +26,7 @@ import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { blindIndex, decrypt, encrypt, last4 } from '../../utils/crypto.ts';
 import { todayInManila } from '../../utils/dates.ts';
+import { attendanceRecompute } from '../attendance/recompute.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import {
@@ -297,6 +298,27 @@ export function createEmployeesService(
     }
   }
 
+  /**
+   * A department/branch move or a status change from `from` changes which schedule, holidays
+   * and processing status apply: recompute that employee's unlocked records from then on.
+   */
+  function recomputeAttendance(
+    id: string,
+    from: string,
+    table: 'employment_history' | 'employee_status_history',
+    t: Transaction,
+  ): Promise<void> {
+    return attendanceRecompute.enqueueForWindow(
+      {
+        from,
+        to: null,
+        employeeIds: [id],
+        reason: table === 'employment_history' ? 'employment.changed' : 'status.changed',
+      },
+      t,
+    );
+  }
+
   async function get(id: string): Promise<EmployeeRecord> {
     const rec = await repo.findRecord(id, today());
     if (!rec) throw notFound();
@@ -311,6 +333,7 @@ export function createEmployeesService(
     reason: string,
     apply: (t: Transaction) => Promise<EffectiveChange>,
     actionFor: (kind: 'inserted' | 'corrected') => AuditAction,
+    recompute?: { from: string; table: 'employment_history' | 'employee_status_history' },
   ): Promise<{ record: EmployeeRecord; kind: EffectiveChange['kind'] }> {
     const change = await inTransaction(async (t) => {
       await lockActive(id, t);
@@ -321,6 +344,7 @@ export function createEmployeesService(
           after: result.after,
           reason,
         });
+        if (recompute) await recomputeAttendance(id, recompute.from, recompute.table, t);
       }
       return result;
     });
@@ -451,6 +475,7 @@ export function createEmployeesService(
         after: change.after,
         ...reason,
       });
+      if (table !== 'salary_history') await recomputeAttendance(id, validFrom, table, t);
       result.changed = true;
       return change.kind;
     }
@@ -667,6 +692,7 @@ export function createEmployeesService(
           );
         },
         () => 'employment.changed',
+        { from: input.validFrom, table: 'employment_history' },
       );
     },
 
@@ -686,6 +712,7 @@ export function createEmployeesService(
             actorId,
           ),
         () => 'status.changed',
+        { from: input.validFrom, table: 'employee_status_history' },
       );
     },
 

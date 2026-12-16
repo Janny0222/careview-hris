@@ -69,7 +69,9 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await testSequelize.query('TRUNCATE holidays, payroll_periods RESTART IDENTITY');
+  await testSequelize.query(
+    'TRUNCATE holidays, payroll_periods, daily_attendance_records RESTART IDENTITY',
+  );
   await clearEmployees();
   await testSequelize.query('TRUNCATE audit.audit_logs RESTART IDENTITY');
 });

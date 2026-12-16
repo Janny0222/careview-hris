@@ -143,7 +143,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await testSequelize.query(
     `TRUNCATE schedule_overrides, schedule_assignments, work_schedule_days, work_schedules,
-       payroll_periods RESTART IDENTITY`,
+       payroll_periods, daily_attendance_records RESTART IDENTITY`,
   );
   await clearEmployees();
   await testSequelize.query('TRUNCATE audit.audit_logs RESTART IDENTITY');

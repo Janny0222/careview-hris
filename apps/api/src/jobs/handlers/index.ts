@@ -1,5 +1,6 @@
 import type { PgBoss } from 'pg-boss';
 import { QUEUES } from '../queues.ts';
+import { createAttendanceProcessHandler } from './attendance-process.ts';
 import { createEmployeeImportHandler } from './employee-import.ts';
 import { createFileScanHandler } from './file-scan.ts';
 import { systemPing } from './system-ping.ts';
@@ -16,5 +17,10 @@ export async function registerHandlers(boss: PgBoss): Promise<void> {
     QUEUES.employeeImport,
     { includeMetadata: true, perJobResults: true },
     createEmployeeImportHandler(),
+  );
+  await boss.work(
+    QUEUES.attendanceProcess,
+    { includeMetadata: true, perJobResults: true },
+    createAttendanceProcessHandler(),
   );
 }

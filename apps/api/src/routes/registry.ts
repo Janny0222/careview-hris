@@ -24,6 +24,11 @@ import {
   updateEmployeeSchema,
   auditListQuerySchema,
   createPeriodSchema,
+  attendanceRecordParamsSchema,
+  listAttendanceRecordsQuerySchema,
+  manualLogsSchema,
+  ownAttendanceQuerySchema,
+  processAttendanceSchema,
   activatePayRuleSchema,
   activatePolicySchema,
   createHolidaySchema,
@@ -699,6 +704,67 @@ export const routeRegistry: readonly RouteSpec[] = [
       description: '409 INVALID_STATE unless ACTIVE.',
       params: idParam,
       body: retirePayRuleSchema,
+    },
+  },
+
+  // Daily attendance records (Phase 4): computed by the attendance-process job from live logs −
+  // voids + resolution. Dates in an APPROVED payroll period are never rewritten.
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/records',
+    permission: 'attendance:read:all',
+    docs: {
+      summary:
+        'List daily attendance records (max 62 days; filter by employee, branch, department, status, flag)',
+      description:
+        "Branch and department are the employee's own on each record's date (employment history).",
+      query: listAttendanceRecordsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/records/:employeeId/:workDate',
+    permission: 'attendance:read:all',
+    docs: {
+      summary: 'One daily record with the logs it used and ignored, its adjustments and resolution',
+      description: '404 when the day has no record.',
+      params: attendanceRecordParamsSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/process',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Process a date range (max 62 days) in background jobs of 50 employees',
+      description:
+        'Without employeeIds: every employee active for processing in the range. Answers 202 { jobIds, lockedDates }: locked dates (APPROVED periods) are skipped; 409 PERIOD_LOCKED when every date is locked.',
+      body: processAttendanceSchema,
+      status: 202,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/manual-logs',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Enter IN/OUT logs by hand for one work date (audited), then process that day',
+      description:
+        'Times without an offset are Asia/Manila; each must be on the work date or the next day. 409 PERIOD_LOCKED when the work date is locked; 409 LOG_EXISTS when the same time and type is already stored; 404 for an unknown or archived employee.',
+      body: manualLogsSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/attendance',
+    permission: 'self:attendance',
+    docs: {
+      summary: "The signed-in employee's own daily records (max 62 days)",
+      description: '404 when the account is not linked to an employee.',
+      query: ownAttendanceQuerySchema,
+      response: listEnvelope,
     },
   },
 

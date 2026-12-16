@@ -5,6 +5,7 @@ export const QUEUES = {
   systemPing: 'system-ping',
   fileScan: 'file-scan',
   employeeImport: 'employee-import',
+  attendanceProcess: 'attendance-process',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -34,6 +35,15 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
     retryLimit: 2,
     retryDelay: 30,
     expireInSeconds: 2 * 60 * 60,
+  },
+  // F3: `stately` keeps one queued and one active job per key, so a recompute requested while
+  // the same key runs is queued behind it (and sees the new data) instead of being dropped.
+  // A job covers at most 50 employees x 62 days; 30 min is far above its expected run time.
+  [QUEUES.attendanceProcess]: {
+    policy: 'stately',
+    retryLimit: 3,
+    retryDelay: 15,
+    expireInSeconds: 1800,
   },
 };
 

@@ -10,3 +10,4 @@ export * from './imports.ts';
 export * from './periods.ts';
 export * from './schedules.ts';
 export * from './holidays.ts';
+export * from './attendance.ts';

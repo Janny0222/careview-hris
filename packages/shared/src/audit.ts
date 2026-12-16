@@ -63,5 +63,6 @@ export const AUDIT_ACTIONS = [
   'holiday_pay_rule.activated',
   'holiday_pay_rule.closed',
   'holiday_pay_rule.retired',
+  'attendance.manual_entry',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

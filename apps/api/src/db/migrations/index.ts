@@ -20,6 +20,7 @@ import * as m0018 from './0018-payroll-periods.ts';
 import * as m0019 from './0019-schedules.ts';
 import * as m0020 from './0020-holidays-policies.ts';
 import * as m0021 from './0021-pay-rule-editors.ts';
+import * as m0022 from './0022-attendance.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -56,4 +57,5 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0019, name: '0019-schedules.ts' },
   { ...m0020, name: '0020-holidays-policies.ts' },
   { ...m0021, name: '0021-pay-rule-editors.ts' },
+  { ...m0022, name: '0022-attendance.ts' },
 ];

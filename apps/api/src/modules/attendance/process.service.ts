@@ -1,0 +1,392 @@
+import { createHash } from 'node:crypto';
+import { ATTENDANCE_FLAGS, type AttendanceFlag } from '@careview/shared';
+import {
+  addDays,
+  attributeLogs,
+  manilaToInstant,
+  processDay,
+  type AttendanceLog,
+  type DailyAttendanceResult,
+  type HolidayRef,
+  type IgnoredLog,
+  type ShiftInstance,
+} from '@careview/payroll-engine';
+import type { Transaction } from 'sequelize';
+import { sequelize } from '../../db/sequelize.ts';
+import { canonicalJson } from '../audit/canonical-json.ts';
+import { holidaysService, policyOn, policiesService } from '../holidays/index.ts';
+import type { PolicyPeriod } from '../holidays/holidays.models.ts';
+import { periodsService } from '../payroll-periods/index.ts';
+import {
+  daysBetween,
+  loadResolutionData,
+  REST_SHIFT_DAY,
+  resolveFromData,
+  shiftKey,
+  type ResolutionEmployment,
+} from '../schedules/resolve-shift.ts';
+import type { ComputedFrom, ProcessResult } from './attendance.models.ts';
+import {
+  attendanceRepository,
+  PROCESSING_STATUSES,
+  type AttendanceRepository,
+  type EngineLogRow,
+  type RecordWrite,
+  type StatusRow,
+} from './attendance.repository.ts';
+
+export interface ProcessRangeInput {
+  /** Omitted: every employee active for processing in the range (and anyone with a record). */
+  employeeIds?: string[];
+  /** `YYYY-MM-DD`, inclusive. */
+  from: string;
+  /** `YYYY-MM-DD`, inclusive. */
+  to: string;
+}
+
+const dateRange = (from: string, to: string): string[] =>
+  Array.from({ length: daysBetween(from, to) + 1 }, (_, n) => addDays(from, n));
+
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+const covers = (r: { validFrom: string; validTo: string | null }, d: string) =>
+  r.validFrom <= d && (r.validTo === null || r.validTo >= d);
+
+function groupBy<T>(rows: readonly T[], key: (r: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) {
+    const k = key(r);
+    const list = out.get(k);
+    if (list) list.push(r);
+    else out.set(k, [r]);
+  }
+  return out;
+}
+
+/** F24: per employee, the dates of `[from, to]` on which their status gets a record. */
+function activeDays(
+  rows: readonly StatusRow[],
+  from: string,
+  to: string,
+): Map<string, Set<string>> {
+  const active = new Set<string>(PROCESSING_STATUSES);
+  const out = new Map<string, Set<string>>();
+  for (const r of rows) {
+    if (!active.has(r.status)) continue;
+    const start = r.validFrom > from ? r.validFrom : from;
+    const end = r.validTo !== null && r.validTo < to ? r.validTo : to;
+    if (end < start) continue;
+    let set = out.get(r.employeeId);
+    if (!set) out.set(r.employeeId, (set = new Set()));
+    for (const d of dateRange(start, end)) set.add(d);
+  }
+  return out;
+}
+
+/**
+ * A stand-in for a day without a resolvable shift, used only to attribute logs: the calendar day
+ * +- tolerance, losing to every workday window (as a rest day does). `processDay` still gets
+ * `shift: null`, so a day with logs and no schedule is flagged NO_SCHEDULE (Decision 11).
+ */
+const unscheduled = (workDate: string): ShiftInstance => ({
+  workDate,
+  scheduleId: null,
+  scheduleCode: null,
+  source: 'ASSIGNMENT',
+  day: REST_SHIFT_DAY,
+  otEligible: true,
+  ndEligible: true,
+});
+
+/** Adds a flag keeping the shared flag order. */
+function withFlag(flags: readonly AttendanceFlag[], flag: AttendanceFlag): AttendanceFlag[] {
+  const set = new Set([...flags, flag]);
+  return ATTENDANCE_FLAGS.filter((f) => set.has(f));
+}
+
+const toEngineLog = (l: EngineLogRow): AttendanceLog => ({
+  id: l.id,
+  at: l.at,
+  type: l.type,
+  source: l.source,
+});
+
+export function createProcessService(
+  deps: {
+    repo?: AttendanceRepository;
+    periods?: Pick<typeof periodsService, 'lockedDates'>;
+    holidays?: Pick<typeof holidaysService, 'forRange'>;
+    policies?: Pick<typeof policiesService, 'forRange'>;
+  } = {},
+) {
+  const repo = deps.repo ?? attendanceRepository;
+  const periods = deps.periods ?? periodsService;
+  const holidays = deps.holidays ?? holidaysService;
+  const policies = deps.policies ?? policiesService;
+
+  /**
+   * Attributes an employee's logs to work dates. `attributeLogs` takes one policy, so it runs
+   * once per policy version touching the range and each date keeps the result of the version in
+   * force on it (stray logs: the version on their calendar date).
+   */
+  function attribute(
+    logs: AttendanceLog[],
+    shifts: ShiftInstance[],
+    periodsInForce: readonly PolicyPeriod[],
+  ): { byDate: Map<string, AttendanceLog[]>; stray: AttendanceLog[] } {
+    const byDate = new Map<string, AttendanceLog[]>();
+    const stray: AttendanceLog[] = [];
+    if (logs.length === 0) return { byDate, stray };
+    for (const p of periodsInForce) {
+      const r = attributeLogs(logs, shifts, p.policy);
+      const inForce = (d: string) => policyOn(periodsInForce, d)?.version === p.policy.version;
+      for (const [date, list] of r.byDate) if (inForce(date)) byDate.set(date, list);
+      for (const log of r.stray) if (inForce(log.at.slice(0, 10))) stray.push(log);
+    }
+    return { byDate, stray };
+  }
+
+  /**
+   * Runs the engine for every employee-day of `[from, to]` and upserts the daily records, with a
+   * fixed number of queries whatever the employee count. Dates in an APPROVED period are skipped
+   * (never written); approved records are never rewritten; a record whose engine input hash is
+   * unchanged is not rewritten; a day that no longer qualifies (employee not active for
+   * processing, or unscheduled with no logs) loses its unapproved record. One employee's
+   * malformed schedule is reported in `errors` and never fails the batch.
+   */
+  async function processRange(input: ProcessRangeInput, t?: Transaction): Promise<ProcessResult> {
+    const { from, to } = input;
+    const result: ProcessResult = {
+      employees: 0,
+      written: 0,
+      unchanged: 0,
+      removed: 0,
+      lockedDates: [],
+      errors: [],
+    };
+    if (to < from) return result;
+
+    const locked = await periods.lockedDates(from, to, t);
+    result.lockedDates = [...locked].sort();
+    const dates = dateRange(from, to).filter((d) => !locked.has(d));
+    if (dates.length === 0) return result;
+
+    const ids = input.employeeIds
+      ? [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort()
+      : await repo.employeesForRange(from, to, t);
+    result.employees = ids.length;
+    if (ids.length === 0) return result;
+
+    // Neighbouring days compete for logs near the range edges (an overnight OUT, an early IN).
+    const extFrom = addDays(from, -1);
+    const extTo = addDays(to, 1);
+    const extDates = dateRange(extFrom, extTo);
+
+    const status = await repo.statusRows(ids, from, to, t);
+    const resolution = await loadResolutionData(ids, extFrom, extTo, t);
+    const branchIds = [...new Set(resolution.employment.map((e) => e.branchId))];
+    const holidayRows = await holidays.forRange(from, to, branchIds);
+    const policyPeriods = await policies.forRange(extFrom, extTo);
+    const logs = await repo.logs(
+      ids,
+      manilaToInstant(`${extFrom}T00:00:00`),
+      manilaToInstant(`${addDays(extTo, 1)}T00:00:00`),
+      t,
+    );
+    const resolutions = await repo.resolutions(ids, from, to, t);
+    const breaks = await repo.declaredBreaks(ids, from, to, t);
+    const existing = await repo.existingRecords(ids, from, to, t);
+    const payPeriods = await repo.periods(from, to, t);
+
+    const active = activeDays(status, from, to);
+    const logsByEmployee = groupBy(logs, (l) => l.employeeId);
+    const employmentByEmployee = groupBy(resolution.employment, (e) => e.employeeId);
+    const holidaysByDate = groupBy(holidayRows, (h) => h.date);
+    const resolutionByKey = new Map(
+      resolutions.map((r) => [shiftKey(r.employeeId, r.workDate), r]),
+    );
+    const breakByKey = new Map(breaks.map((b) => [shiftKey(b.employeeId, b.workDate), b.minutes]));
+    const existingByKey = new Map(existing.map((r) => [shiftKey(r.employeeId, r.workDate), r]));
+    const periodOn = (d: string) =>
+      payPeriods.find((p) => p.startDate <= d && p.endDate >= d)?.id ?? null;
+
+    const writes: RecordWrite[] = [];
+    const removals: { employeeId: string; workDate: string }[] = [];
+
+    for (const employeeId of ids) {
+      let shifts: Map<string, ShiftInstance>;
+      let scheduleError: string | undefined;
+      try {
+        shifts = resolveFromData(resolution, [employeeId], extFrom, extTo);
+      } catch (err) {
+        // Only stored data that broke the "every day key listed" invariant gets here.
+        scheduleError = 'SCHEDULE_INVALID';
+        shifts = new Map();
+        result.errors.push({
+          employeeId,
+          code: scheduleError,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+      const employeeLogs = logsByEmployee.get(employeeId) ?? [];
+      const voided = new Set(employeeLogs.filter((l) => l.voided).map((l) => l.id));
+      const { byDate, stray } = attribute(
+        employeeLogs.map(toEngineLog),
+        extDates.map((d) => shifts.get(shiftKey(employeeId, d)) ?? unscheduled(d)),
+        policyPeriods,
+      );
+      const employment = employmentByEmployee.get(employeeId) ?? [];
+      let policyMissing = false;
+
+      for (const workDate of dates) {
+        const key = shiftKey(employeeId, workDate);
+        const before = existingByKey.get(key);
+        if (before?.approved) continue;
+        const drop = () => {
+          if (before) removals.push({ employeeId, workDate });
+        };
+        if (!active.get(employeeId)?.has(workDate)) {
+          drop();
+          continue;
+        }
+        const policy = policyOn(policyPeriods, workDate);
+        if (!policy) {
+          if (!policyMissing) {
+            result.errors.push({
+              employeeId,
+              code: 'NO_ACTIVE_POLICY',
+              message: `No active attendance policy covers ${workDate}`,
+            });
+          }
+          policyMissing = true;
+          continue;
+        }
+
+        const shift = shifts.get(key) ?? null;
+        const dayLogs = byDate.get(workDate) ?? [];
+        const dayStray = stray.filter((l) => l.at.slice(0, 10) === workDate);
+        const liveStray = dayStray.filter((l) => !voided.has(l.id));
+        const dayResolution = resolutionByKey.get(key) ?? null;
+        const hasLiveLogs = dayLogs.some((l) => !voided.has(l.id)) || liveStray.length > 0;
+        // Decision 11: an unscheduled day without logs gets no record.
+        if (shift === null && !scheduleError && !hasLiveLogs && !dayResolution) {
+          drop();
+          continue;
+        }
+
+        const branchId = employment.find((e: ResolutionEmployment) =>
+          covers(e, workDate),
+        )?.branchId;
+        const dayHolidays: HolidayRef[] = (holidaysByDate.get(workDate) ?? [])
+          .filter((h) => h.branchId === null || h.branchId === branchId)
+          .map((h) => ({ id: h.id, type: h.holidayType }));
+        const declared = breakByKey.get(key) ?? null;
+        const voidedIds = [...dayLogs, ...dayStray]
+          .filter((l) => voided.has(l.id))
+          .map((l) => l.id);
+        const payrollPeriodId = periodOn(workDate);
+
+        const inputHash = sha256(
+          canonicalJson({
+            shift,
+            logs: dayLogs,
+            stray: dayStray.map((l) => l.id),
+            voided: voidedIds.sort(),
+            holidays: dayHolidays,
+            declared,
+            resolution: dayResolution && { id: dayResolution.id, kind: dayResolution.kind },
+            policy,
+            scheduleError: scheduleError ?? null,
+            payrollPeriodId,
+          }),
+        );
+        if (before && before.inputHash === inputHash) {
+          result.unchanged += 1;
+          continue;
+        }
+
+        const r = processDay({
+          workDate,
+          shift,
+          logs: dayLogs,
+          strayLogs: liveStray,
+          voidedLogIds: voidedIds,
+          holidays: dayHolidays,
+          declaredBreakMinutes: declared,
+          leave: null,
+          approvedOt: null,
+          resolution: dayResolution && { kind: dayResolution.kind, reason: dayResolution.reason },
+          policy,
+        });
+        const ignored: IgnoredLog[] = [
+          ...r.ignoredLogs,
+          ...dayStray.map((l) => ({
+            logId: l.id,
+            reason: voided.has(l.id) ? ('VOIDED' as const) : ('OUTSIDE_WINDOW' as const),
+          })),
+        ];
+        const computedFrom: ComputedFrom = {
+          logIds: r.usedLogIds,
+          ignored,
+          policyVersion: r.policyVersion,
+          resolutionId: dayResolution?.id ?? null,
+          inputHash,
+          ...(scheduleError && { error: scheduleError }),
+        };
+        writes.push(
+          toWrite(employeeId, workDate, shift, r, computedFrom, payrollPeriodId, scheduleError),
+        );
+      }
+    }
+
+    const write = async (tx: Transaction) => {
+      result.removed = await repo.deleteRecords(removals, tx);
+      result.written = await repo.upsertRecords(writes, tx);
+    };
+    if (writes.length > 0 || removals.length > 0) {
+      if (t) await write(t);
+      else await sequelize.transaction(write);
+    }
+    return result;
+  }
+
+  return { processRange };
+}
+
+function toWrite(
+  employeeId: string,
+  workDate: string,
+  shift: ShiftInstance | null,
+  r: DailyAttendanceResult,
+  computedFrom: ComputedFrom,
+  payrollPeriodId: string | null,
+  scheduleError: string | undefined,
+): RecordWrite {
+  // A malformed schedule: whatever the logs say, the day needs a person to look at it.
+  const flags = scheduleError ? withFlag(r.flags, 'NO_SCHEDULE') : r.flags;
+  return {
+    employee_id: employeeId,
+    work_date: workDate,
+    shift_snapshot: shift,
+    first_in: r.firstIn && manilaToInstant(r.firstIn),
+    last_out: r.lastOut && manilaToInstant(r.lastOut),
+    worked_min: r.workedMin,
+    regular_min: r.regularMin,
+    late_min: r.lateMin,
+    undertime_min: r.undertimeMin,
+    break_min: r.breakMin,
+    ot_candidate_min: r.otCandidateMin,
+    ot_approved_min: r.otApprovedMin,
+    nd_min: r.ndMin,
+    nd_ot_min: r.ndOtMin,
+    rest_day: r.restDay,
+    holiday_ids: r.holidayIds,
+    flags,
+    status: scheduleError ? 'PENDING_REVIEW' : r.status,
+    computed_from: computedFrom,
+    payroll_period_id: payrollPeriodId,
+  };
+}
+
+export type ProcessService = ReturnType<typeof createProcessService>;
+export const processService = createProcessService();
