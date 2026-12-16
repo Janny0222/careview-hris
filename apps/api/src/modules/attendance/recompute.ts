@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { ScheduleTargetType } from '@careview/shared';
-import { ATTENDANCE_PROCESS_CHUNK } from '@careview/validation';
+import { addDays } from '@careview/payroll-engine';
+import { ATTENDANCE_PROCESS_CHUNK, MAX_ATTENDANCE_RANGE_DAYS } from '@careview/validation';
 import type { Transaction } from 'sequelize';
 import { enqueue } from '../../jobs/progress.ts';
 import { QUEUES } from '../../jobs/queues.ts';
@@ -129,8 +130,10 @@ function scopeOf(w: RecomputeWindow): { sql: string; replacements: Record<string
 
 /**
  * Finds the employees with existing, unapproved records on unlocked dates in the window and
- * enqueues processing jobs for them, 50 employees per job, each covering the first to the last
- * such record date of its chunk. Who gets a record on each date (F24, Decision 11) is decided by
+ * enqueues processing jobs for them: 50 employees per chunk, and each chunk's span (first to last
+ * such record date) split into windows of at most MAX_ATTENDANCE_RANGE_DAYS (62) days, each job
+ * naming only the chunk's employees with records overlapping its window. So every job stays
+ * within 50 employees x 62 days. Who gets a record on each date (F24, Decision 11) is decided by
  * the job itself, so an employee whose status ends loses those records there.
  */
 async function enqueueNow(w: RecomputeWindow): Promise<string[]> {
@@ -148,24 +151,88 @@ async function enqueueNow(w: RecomputeWindow): Promise<string[]> {
     const chunk = spans.slice(i, i + ATTENDANCE_PROCESS_CHUNK);
     const first = chunk.reduce((m, s) => (s.first < m ? s.first : m), chunk[0]!.first);
     const last = chunk.reduce((m, s) => (s.last > m ? s.last : m), chunk[0]!.last);
-    jobIds.push(
-      ...(await enqueueProcessJobs(
-        chunk.map((s) => s.employeeId),
-        first,
-        last,
-        w.reason,
-        null,
-      )),
-    );
+    for (let start = first; start <= last; start = addDays(start, MAX_ATTENDANCE_RANGE_DAYS)) {
+      const candidate = addDays(start, MAX_ATTENDANCE_RANGE_DAYS - 1);
+      const end = candidate < last ? candidate : last;
+      const ids = chunk.filter((s) => s.first <= end && s.last >= start).map((s) => s.employeeId);
+      if (ids.length > 0)
+        jobIds.push(...(await enqueueProcessJobs(ids, start, end, w.reason, null)));
+    }
   }
   return jobIds;
 }
 
+/**
+ * Merges the windows one transaction collected: every `employeeIds` window becomes one (union of
+ * ids, earliest from, latest or open-ended to), every `allEmployees` window one; other scopes
+ * are kept, exact duplicates dropped. Widening a window is harmless: only existing records are
+ * recomputed, and unchanged ones are hash no-ops.
+ */
+export function coalesceWindows(windows: readonly RecomputeWindow[]): RecomputeWindow[] {
+  const merge = (
+    list: RecomputeWindow[],
+  ): Omit<RecomputeWindow, 'employeeIds' | 'allEmployees'> => ({
+    from: list.reduce((m, w) => (w.from < m ? w.from : m), list[0]!.from),
+    to: list.some((w) => w.to === null)
+      ? null
+      : list.reduce((m, w) => (w.to! > m ? w.to! : m), list[0]!.to!),
+    reason: [...new Set(list.map((w) => w.reason))].join(','),
+  });
+  const out: RecomputeWindow[] = [];
+  const people = windows.filter((w) => w.employeeIds);
+  if (people.length > 0) {
+    out.push({
+      ...merge(people),
+      employeeIds: [...new Set(people.flatMap((w) => w.employeeIds!))].sort(),
+    });
+  }
+  const everyone = windows.filter((w) => w.allEmployees);
+  if (everyone.length > 0) out.push({ ...merge(everyone), allEmployees: true });
+  const seen = new Set<string>();
+  for (const w of windows) {
+    if (w.employeeIds || w.allEmployees) continue;
+    const key = JSON.stringify(w);
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(w);
+    }
+  }
+  return out;
+}
+
+/** The windows a still-open transaction has collected (one afterCommit hook per transaction). */
+const pending = new WeakMap<Transaction, RecomputeWindow[]>();
+
+/** The whole window in the log, so a lost enqueue can be replayed by hand. */
+async function enqueueOrLog(w: RecomputeWindow): Promise<void> {
+  try {
+    await enqueueNow(w);
+  } catch (err) {
+    logger.error(
+      {
+        err,
+        window: {
+          from: w.from,
+          to: w.to,
+          reason: w.reason,
+          employeeIds: w.employeeIds,
+          target: w.target,
+          scheduleId: w.scheduleId,
+          allEmployees: w.allEmployees,
+        },
+      },
+      'attendance recompute could not be enqueued; replay this window',
+    );
+  }
+}
+
 export const attendanceRecompute = {
   /**
-   * Enqueues recomputation of the window's existing unlocked records. With `t` it runs after `t`
-   * commits (a rolled-back change enqueues nothing); a failure then is logged, since the change
-   * itself is already committed. Without `t` it runs now and errors propagate.
+   * Enqueues recomputation of the window's existing unlocked records. With `t` the window is
+   * collected on the outermost transaction and every window it collected is coalesced and
+   * enqueued once it commits (one hook per transaction, so an import touching many employees
+   * makes one pass, not one per row); a rolled-back change enqueues nothing, and a failure after
+   * the commit is logged with the full window. Without `t` it runs now and errors propagate.
    */
   async enqueueForWindow(window: RecomputeWindow, t?: Transaction): Promise<void> {
     if (!t) {
@@ -177,12 +244,16 @@ export const attendanceRecompute = {
     // recompute only recomputes from the stored data.)
     let root = t as Transaction & { parent?: Transaction };
     while (root.parent) root = root.parent as Transaction & { parent?: Transaction };
+    const list = pending.get(root);
+    if (list) {
+      list.push(window);
+      return;
+    }
+    const windows = [window];
+    pending.set(root, windows);
     root.afterCommit(async () => {
-      try {
-        await enqueueNow(window);
-      } catch (err) {
-        logger.error({ err, reason: window.reason }, 'attendance recompute could not be enqueued');
-      }
+      pending.delete(root);
+      for (const w of coalesceWindows(windows)) await enqueueOrLog(w);
     });
   },
 };

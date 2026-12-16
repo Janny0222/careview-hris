@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { ATTENDANCE_FLAGS, type AttendanceFlag } from '@careview/shared';
 import {
   addDays,
+  ATTENDANCE_ENGINE_VERSION,
   attributeLogs,
   manilaToInstant,
   processDay,
@@ -104,6 +105,12 @@ function withFlag(flags: readonly AttendanceFlag[], flag: AttendanceFlag): Atten
   return ATTENDANCE_FLAGS.filter((f) => set.has(f));
 }
 
+/** Employees per processing transaction: the advisory locks are held for one chunk only. */
+export const PROCESS_TX_CHUNK = 50;
+
+const byTime = (a: AttendanceLog, b: AttendanceLog) =>
+  a.at < b.at ? -1 : a.at > b.at ? 1 : a.id.localeCompare(b.id);
+
 const toEngineLog = (l: EngineLogRow): AttendanceLog => ({
   id: l.id,
   at: l.at,
@@ -117,17 +124,24 @@ export function createProcessService(
     periods?: Pick<typeof periodsService, 'lockedDates'>;
     holidays?: Pick<typeof holidaysService, 'forRange'>;
     policies?: Pick<typeof policiesService, 'forRange'>;
+    /** Test seam: runs inside the chunk transaction, after every read and before computing. */
+    afterRead?: (employeeIds: string[]) => Promise<void>;
   } = {},
 ) {
   const repo = deps.repo ?? attendanceRepository;
   const periods = deps.periods ?? periodsService;
   const holidays = deps.holidays ?? holidaysService;
   const policies = deps.policies ?? policiesService;
+  const afterRead = deps.afterRead;
 
   /**
-   * Attributes an employee's logs to work dates. `attributeLogs` takes one policy, so it runs
-   * once per policy version touching the range and each date keeps the result of the version in
-   * force on it (stray logs: the version on their calendar date).
+   * Attributes an employee's logs to work dates. `attributeLogs` takes one policy (tolerance and
+   * OT tail), so every log is resolved exactly once, with the policy version in force on the log's
+   * own Manila calendar date: no log is counted on two dates or lost at a version boundary. The
+   * day it lands on is then processed with that day's version. Limitation: near a version
+   * boundary, a log's window size comes from its calendar date's version, not from the version of
+   * the shift it is tested against (a log within tolerance/OT tail of a boundary). A calendar date
+   * with no version at all (a data gap) uses the first version touching the range.
    */
   function attribute(
     logs: AttendanceLog[],
@@ -136,23 +150,39 @@ export function createProcessService(
   ): { byDate: Map<string, AttendanceLog[]>; stray: AttendanceLog[] } {
     const byDate = new Map<string, AttendanceLog[]>();
     const stray: AttendanceLog[] = [];
-    if (logs.length === 0) return { byDate, stray };
-    for (const p of periodsInForce) {
-      const r = attributeLogs(logs, shifts, p.policy);
-      const inForce = (d: string) => policyOn(periodsInForce, d)?.version === p.policy.version;
-      for (const [date, list] of r.byDate) if (inForce(date)) byDate.set(date, list);
-      for (const log of r.stray) if (inForce(log.at.slice(0, 10))) stray.push(log);
+    const fallback = periodsInForce[0]?.policy;
+    if (logs.length === 0 || !fallback) return { byDate, stray };
+    const policyOfLog = (l: AttendanceLog) =>
+      policyOn(periodsInForce, l.at.slice(0, 10)) ?? fallback;
+    for (const group of groupBy(logs, (l) => String(policyOfLog(l).version)).values()) {
+      const r = attributeLogs(group, shifts, policyOfLog(group[0]!));
+      for (const [date, list] of r.byDate) {
+        const into = byDate.get(date);
+        if (into) into.push(...list);
+        else byDate.set(date, [...list]);
+      }
+      stray.push(...r.stray);
     }
+    for (const list of byDate.values()) list.sort(byTime);
+    stray.sort(byTime);
     return { byDate, stray };
   }
 
   /**
-   * Runs the engine for every employee-day of `[from, to]` and upserts the daily records, with a
-   * fixed number of queries whatever the employee count. Dates in an APPROVED period are skipped
-   * (never written); approved records are never rewritten; a record whose engine input hash is
-   * unchanged is not rewritten; a day that no longer qualifies (employee not active for
-   * processing, or unscheduled with no logs) loses its unapproved record. One employee's
-   * malformed schedule is reported in `errors` and never fails the batch.
+   * THE single entry point that computes and writes daily records: the processing job, the
+   * synchronous recompute after a manual entry, and later resolutions, voids and corrections all
+   * call it. Employees are processed in chunks of {@link PROCESS_TX_CHUNK}, one transaction per
+   * chunk (or all inside `t` when given). Each chunk first takes a transaction-scoped advisory
+   * lock per employee (sorted ids), then reads logs, voids, resolutions, declared breaks, locked
+   * dates and existing records, computes and writes, so two runs for one employee serialise and
+   * the later one always reads what the earlier one committed (no stale overwrite).
+   *
+   * Rules: dates in an APPROVED period are skipped (never written); approved records are never
+   * rewritten; a record whose input hash (engine version included) is unchanged is not
+   * rewritten; a day that no longer qualifies (employee not active for processing, or
+   * unscheduled with no logs) loses its unapproved record. One employee's malformed schedule is
+   * reported in `errors` and never fails the batch. Queries per chunk are a fixed number,
+   * whatever the chunk's size.
    */
   async function processRange(input: ProcessRangeInput, t?: Transaction): Promise<ProcessResult> {
     const { from, to } = input;
@@ -166,16 +196,37 @@ export function createProcessService(
     };
     if (to < from) return result;
 
-    const locked = await periods.lockedDates(from, to, t);
-    result.lockedDates = [...locked].sort();
-    const dates = dateRange(from, to).filter((d) => !locked.has(d));
-    if (dates.length === 0) return result;
+    // Early exit only; each chunk re-reads the locked dates under its own locks.
+    const lockedUpFront = await periods.lockedDates(from, to, t);
+    result.lockedDates = [...lockedUpFront].sort();
+    if (dateRange(from, to).every((d) => lockedUpFront.has(d))) return result;
 
     const ids = input.employeeIds
       ? [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort()
       : await repo.employeesForRange(from, to, t);
     result.employees = ids.length;
-    if (ids.length === 0) return result;
+
+    for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
+      const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
+      const run = (tx: Transaction) => processChunk(chunk, from, to, tx, result);
+      if (t) await run(t);
+      else await sequelize.transaction(run);
+    }
+    return result;
+  }
+
+  async function processChunk(
+    ids: string[],
+    from: string,
+    to: string,
+    t: Transaction,
+    result: ProcessResult,
+  ): Promise<void> {
+    await repo.lockEmployees(ids, t);
+    const locked = await periods.lockedDates(from, to, t);
+    result.lockedDates = [...new Set([...result.lockedDates, ...locked])].sort();
+    const dates = dateRange(from, to).filter((d) => !locked.has(d));
+    if (dates.length === 0) return;
 
     // Neighbouring days compete for logs near the range edges (an overnight OUT, an early IN).
     const extFrom = addDays(from, -1);
@@ -197,6 +248,7 @@ export function createProcessService(
     const breaks = await repo.declaredBreaks(ids, from, to, t);
     const existing = await repo.existingRecords(ids, from, to, t);
     const payPeriods = await repo.periods(from, to, t);
+    await afterRead?.(ids);
 
     const active = activeDays(status, from, to);
     const logsByEmployee = groupBy(logs, (l) => l.employeeId);
@@ -298,6 +350,7 @@ export function createProcessService(
             policy,
             scheduleError: scheduleError ?? null,
             payrollPeriodId,
+            engine: ATTENDANCE_ENGINE_VERSION,
           }),
         );
         if (before && before.inputHash === inputHash) {
@@ -339,15 +392,8 @@ export function createProcessService(
       }
     }
 
-    const write = async (tx: Transaction) => {
-      result.removed = await repo.deleteRecords(removals, tx);
-      result.written = await repo.upsertRecords(writes, tx);
-    };
-    if (writes.length > 0 || removals.length > 0) {
-      if (t) await write(t);
-      else await sequelize.transaction(write);
-    }
-    return result;
+    result.removed += await repo.deleteRecords(removals, t);
+    result.written += await repo.upsertRecords(writes, t);
   }
 
   return { processRange };

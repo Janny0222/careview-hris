@@ -102,7 +102,24 @@ const RECORD_SELECT = `r.id, r.employee_id AS "employeeId", e.employee_no AS "em
 const LOG_SELECT = `l.id, l.source, ${manilaLocal('l.logged_at')} AS at, l.log_type AS type,
   l.device_id AS "deviceId", (v.log_id IS NOT NULL) AS voided, l.reason`;
 
+/** First key of the attendance advisory locks (`'ATND'`), so they never collide with others. */
+export const ATTENDANCE_LOCK_NAMESPACE = 0x41544e44;
+
 export const attendanceRepository = {
+  /**
+   * Takes `pg_advisory_xact_lock(namespace, hashtext(employee_id))` for each employee in sorted
+   * id order (one statement), held until `t` ends: concurrent processing of one employee
+   * serialises, and the consistent order rules out deadlocks between chunks.
+   */
+  async lockEmployees(ids: readonly string[], t: Transaction): Promise<void> {
+    if (ids.length === 0) return;
+    await sequelize.query(
+      `SELECT count(pg_advisory_xact_lock(:ns, hashtext(s.id)))
+       FROM (SELECT x AS id FROM unnest(CAST(ARRAY[:ids] AS text[])) AS x ORDER BY x) s`,
+      { replacements: { ns: ATTENDANCE_LOCK_NAMESPACE, ids: [...ids] }, transaction: t },
+    );
+  },
+
   /** Status history rows touching `[from, to]` (every employee when `ids` is null). */
   statusRows(
     ids: readonly string[] | null,

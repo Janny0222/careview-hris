@@ -4,7 +4,7 @@ import { createApp } from '../src/app.ts';
 import { sequelize } from '../src/db/sequelize.ts';
 import { createBoss, setBoss } from '../src/jobs/boss.ts';
 import { ensureQueues, QUEUES } from '../src/jobs/queues.ts';
-import { processService } from '../src/modules/attendance/process.service.ts';
+import { createProcessService, processService } from '../src/modules/attendance/process.service.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
 import { actorWith, call, createUser, sessionFor, type Actor } from './setup/actors.ts';
 import {
@@ -180,6 +180,47 @@ describe('POST /attendance/process', () => {
 });
 
 describe('POST /attendance/manual-logs', () => {
+  it('a job running concurrently with a manual entry never drops the manual log', async () => {
+    const e = await hireEmployee(fx, no());
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const atGate = new Promise<void>((r) => (reached = r));
+    // The "job": reads (no logs yet) while holding E's lock, then waits before writing.
+    const job = createProcessService({
+      afterRead: async () => {
+        reached();
+        await gate;
+      },
+    }).processRange({ employeeIds: [e], from: D, to: D });
+    await atGate;
+    const entry = manual(hr, {
+      employeeId: e,
+      workDate: D,
+      logs: [
+        { at: `${D}T08:00`, type: 'IN' },
+        { at: `${D}T17:00`, type: 'OUT' },
+      ],
+      reason: 'Biometric device was offline',
+    }).then((r) => r);
+    // The entry has committed its logs and its recompute now waits for E's lock.
+    for (let i = 0; ; i += 1) {
+      const [rows] = await testSequelize.query(
+        "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+      );
+      if ((rows as { n: number }[])[0]!.n > 0) break;
+      if (i > 200) throw new Error('the manual entry never waited for the lock');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    release();
+    expect((await job).written).toBe(1); // the stale NO_LOGS result, written first
+    const res = await entry;
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const record = (await recordOn(e, D))!;
+    expect(record).toMatchObject({ worked_min: 480, flags: ['PRESENT'], status: 'OK' });
+    expect([...record.computed_from.logIds].sort()).toEqual([...res.body.logIds].sort());
+  });
+
   it('stores MANUAL logs with adjustments and an audit row, then computes the day', async () => {
     const e = await hireEmployee(fx, no());
     const res = await manual(hr, {

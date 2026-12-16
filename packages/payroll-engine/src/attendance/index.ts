@@ -7,3 +7,4 @@ export * from './golden.ts';
 export * from './round.ts';
 export * from './metrics.ts';
 export * from './process-day.ts';
+export * from './version.ts';

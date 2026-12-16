@@ -6,9 +6,10 @@ import { sequelize } from '../src/db/sequelize.ts';
 import { createBoss, setBoss } from '../src/jobs/boss.ts';
 import { createAttendanceProcessHandler } from '../src/jobs/handlers/attendance-process.ts';
 import { ensureQueues, QUEUES } from '../src/jobs/queues.ts';
-import { processService } from '../src/modules/attendance/process.service.ts';
+import { createProcessService, processService } from '../src/modules/attendance/process.service.ts';
 import {
   attendanceRecompute,
+  coalesceWindows,
   enqueueProcessJobs,
   type AttendanceProcessJob,
 } from '../src/modules/attendance/recompute.ts';
@@ -25,7 +26,7 @@ import {
   recordOn,
   records,
 } from './setup/attendance.ts';
-import { resetDb, testSequelize } from './setup/db.ts';
+import { resetAttendanceConfig, resetDb, testSequelize } from './setup/db.ts';
 import { clearEmployees, createOrgFixture, type OrgFixture } from './setup/employees.ts';
 
 const boss = createBoss(process.env.DATABASE_URL_TEST as string);
@@ -347,6 +348,67 @@ describe('processRange rules', () => {
     expect(flagged.computed_from.error).toBe('SCHEDULE_INVALID');
   });
 
+  it('attributes each log once at a policy-version boundary (no double count)', async () => {
+    // v1 (tolerance 240, OT tail 480) up to D; v2 (60 / 60) from D+1.
+    await testSequelize.query(
+      `UPDATE attendance_policies SET valid_to = :d WHERE version = 1;
+       INSERT INTO attendance_policies (version, label, valid_from, grace_minutes, late_mode,
+         late_rounding, undertime_rounding, duplicate_scan_seconds, min_ot_minutes,
+         attribution_tolerance_minutes, ot_tail_minutes, nd_start, nd_end, normal_day_minutes,
+         activated_at)
+       SELECT 2, 'Test v2', '2026-12-02', grace_minutes, late_mode, late_rounding,
+         undertime_rounding, duplicate_scan_seconds, min_ot_minutes, 60, 60, nd_start, nd_end,
+         normal_day_minutes, now()
+       FROM attendance_policies WHERE version = 1`,
+      { replacements: { d: D } },
+    );
+    try {
+      const e = await hireEmployee(fx, no());
+      await insertLog(e, `${D}T08:00`, 'IN');
+      await insertLog(e, `${D}T17:00`, 'OUT');
+      // Inside D's v1 OT tail, but stray under v2 (its calendar date's version).
+      const late = await insertLog(e, '2026-12-02T00:30', null);
+      await run([e], D, '2026-12-02');
+      const day = (await recordOn(e, D))!;
+      expect(day).toMatchObject({ worked_min: 480, flags: ['PRESENT'], status: 'OK' });
+      expect(day.computed_from.logIds).not.toContain(late);
+      const next = (await recordOn(e, '2026-12-02'))!;
+      expect(next.flags).toEqual(['NO_LOGS', 'STRAY_LOG']);
+      expect(next.computed_from.ignored).toEqual([{ logId: late, reason: 'OUTSIDE_WINDOW' }]);
+    } finally {
+      await resetAttendanceConfig();
+    }
+  });
+
+  it('serialises two runs for one employee with an advisory lock (no stale overwrite)', async () => {
+    const e = await hireEmployee(fx, no());
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const atGate = new Promise<void>((r) => (reached = r));
+    const slow = createProcessService({
+      afterRead: async () => {
+        reached();
+        await gate;
+      },
+    });
+    const stale = slow.processRange({ employeeIds: [e], from: D, to: D });
+    await atGate; // read: no logs yet; now holding the lock
+    await insertLog(e, `${D}T08:00`, 'IN');
+    await insertLog(e, `${D}T17:00`, 'OUT');
+    const fresh = processService.processRange({ employeeIds: [e], from: D, to: D });
+    await waitFor(async () => {
+      const [rows] = await testSequelize.query(
+        "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
+      );
+      return (rows as { n: number }[])[0]!.n > 0;
+    });
+    release();
+    await stale;
+    expect((await fresh).written).toBe(1);
+    expect(await recordOn(e, D)).toMatchObject({ worked_min: 480, flags: ['PRESENT'] });
+  });
+
   it('runs a constant number of queries for 10 and for 40 employees', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 40; i += 1) {
@@ -363,7 +425,8 @@ describe('processRange rules', () => {
     spy.mockClear();
     await run(ids, D, '2026-12-03');
     const large = spy.mock.calls.length;
-    expect(small).toBeLessThanOrEqual(16);
+    // START, advisory lock, 15 reads (locked dates twice), one upsert, COMMIT.
+    expect(small).toBeLessThanOrEqual(18);
     expect(large).toBe(small);
     expect((await records()).length).toBe(120);
   });
@@ -499,6 +562,54 @@ describe('recompute.enqueueForWindow', () => {
     });
     expect(status.status, JSON.stringify(status.body)).toBe(200);
     expect(await enqueued()).toEqual([{ ids: [night], from: '2026-12-03', to: '2026-12-03' }]);
+  });
+
+  it('coalesces every window of one transaction into one pass after commit', async () => {
+    const { dayA, dayB } = await seedRecords();
+    await sequelize.transaction(async (t) => {
+      const hook = vi.spyOn(t, 'afterCommit');
+      for (let i = 0; i < 5; i += 1) {
+        await attendanceRecompute.enqueueForWindow(
+          { from: D, to: D, employeeIds: [dayA], reason: 'employment.changed' },
+          t,
+        );
+      }
+      await sequelize.transaction({ transaction: t }, (sp) =>
+        attendanceRecompute.enqueueForWindow(
+          { from: '2026-12-02', to: '2026-12-03', employeeIds: [dayB], reason: 'status.changed' },
+          sp,
+        ),
+      );
+      expect(hook).toHaveBeenCalledTimes(1);
+    });
+    expect(await enqueued()).toEqual([{ ids: [dayA, dayB].sort(), from: D, to: '2026-12-03' }]);
+    expect(
+      coalesceWindows([
+        { from: D, to: D, allEmployees: true, reason: 'a' },
+        { from: '2026-11-01', to: null, allEmployees: true, reason: 'b' },
+        { from: D, to: D, scheduleId: 'x', reason: 'c' },
+        { from: D, to: D, scheduleId: 'x', reason: 'c' },
+      ]),
+    ).toEqual([
+      { from: '2026-11-01', to: null, reason: 'a,b', allEmployees: true },
+      { from: D, to: D, scheduleId: 'x', reason: 'c' },
+    ]);
+  });
+
+  it('splits recompute spans into jobs of at most 62 days', async () => {
+    const e = await hireEmployee(fx, no());
+    await run([e], '2026-09-01', '2026-09-01');
+    await run([e], D, D);
+    await attendanceRecompute.enqueueForWindow({
+      from: '2026-01-01',
+      to: '2026-12-31',
+      allEmployees: true,
+      reason: 'attendance_policy.activated',
+    });
+    expect(await enqueued()).toEqual([
+      { ids: [e], from: '2026-09-01', to: '2026-11-01' },
+      { ids: [e], from: '2026-11-02', to: D },
+    ]);
   });
 
   it('chunks 50 employees per job with a stable singleton key', async () => {

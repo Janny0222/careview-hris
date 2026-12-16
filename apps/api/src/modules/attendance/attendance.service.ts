@@ -7,6 +7,7 @@ import type {
 } from '@careview/validation';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
+import { logger } from '../../utils/logger.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { employeesRepository } from '../employees/employees.repository.ts';
@@ -135,7 +136,12 @@ export function createAttendanceService(
       input: ManualLogsInput,
       actorId: string,
       meta: RequestMeta,
-    ): Promise<{ logIds: string[]; record: AttendanceRecordDto | null; process: ProcessResult }> {
+    ): Promise<{
+      logIds: string[];
+      record: AttendanceRecordDto | null;
+      /** Null when the synchronous recompute failed and a job was queued instead. */
+      process: ProcessResult | null;
+    }> {
       const { employeeId, workDate, reason } = input;
       const logs = input.logs.map((l) => ({ ...toInstant(l.at), type: l.type }));
       const nextDay = addDays(workDate, 1);
@@ -157,7 +163,8 @@ export function createAttendanceService(
         logIds = await sequelize.transaction(async (t) => {
           const employeeNo = await repo.employeeNo(employeeId, t);
           if (!employeeNo) throw notFound('Employee');
-          await periods.assertUnlocked([workDate], t);
+          // The work date and every day a log falls on (a next-day log may belong to D+1).
+          await periods.assertUnlocked([workDate, ...logs.map((l) => l.local.slice(0, 10))], t);
           const inserted: { id: string; at: string; type: 'IN' | 'OUT' }[] = [];
           for (const l of logs) {
             const row = await repo.insertManualLog(
@@ -208,12 +215,20 @@ export function createAttendanceService(
         }
         throw err;
       }
-      // After the commit: the day is recomputed from the stored logs (in this request).
-      const process = await processor.processRange({
-        employeeIds: [employeeId],
-        from: workDate,
-        to: workDate,
-      });
+      // After the commit: recompute from the stored logs in this request (serialised with any
+      // running job by processRange's advisory lock). D+1 too when a log falls on it; an
+      // unchanged D+1 is a hash no-op. If that fails the logs are stored, so a job takes over.
+      const to = logs.some((l) => l.local.slice(0, 10) === nextDay) ? nextDay : workDate;
+      let process: ProcessResult | null = null;
+      try {
+        process = await processor.processRange({ employeeIds: [employeeId], from: workDate, to });
+      } catch (err) {
+        logger.error(
+          { err, employeeId, workDate },
+          'manual entry recompute failed; enqueued instead',
+        );
+        await enqueueProcessJobs([employeeId], workDate, to, 'attendance.manual_entry', actorId);
+      }
       return { logIds, record: await repo.findRecord(employeeId, workDate), process };
     },
   };
