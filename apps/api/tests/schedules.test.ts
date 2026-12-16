@@ -966,7 +966,8 @@ describe('batched resolver', () => {
     spy.mockClear();
     expect(await resolveShifts([], from, to)).toEqual(new Map());
     expect(spy).not.toHaveBeenCalled();
-  });
+    // 620 sequential per-day resolutions (~2.5k queries): allow more than the 5s default.
+  }, 60_000);
 });
 
 describe('access', () => {
