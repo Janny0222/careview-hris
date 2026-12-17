@@ -85,12 +85,16 @@ export interface LatestHistory {
   } | null;
 }
 
-export interface ProfileRow {
+/** `import_mapping_profiles.kind`: the employee wizard and each DTR format keep their own (F19). */
+export type ProfileKind = 'EMPLOYEE' | 'DTR_A' | 'DTR_B';
+const EMPLOYEE_KINDS: readonly ProfileKind[] = ['EMPLOYEE'];
+
+export interface ProfileRow<M = ColumnMapping> {
   id: string;
   name: string;
-  kind: string;
+  kind: ProfileKind;
   headerSignature: string;
-  mapping: ColumnMapping;
+  mapping: M;
   dateFormat: ImportDateFormat;
   version: number;
   createdAt: Date;
@@ -489,28 +493,40 @@ export const importsRepository = {
     );
   },
 
-  async listProfiles(): Promise<ProfileRow[]> {
+  /** Profiles of the given kinds (the employee wizard sees EMPLOYEE only). */
+  async listProfiles(kinds: readonly ProfileKind[] = EMPLOYEE_KINDS): Promise<ProfileRow[]> {
     return sequelize.query<ProfileRow>(
-      `SELECT ${PROFILE_COLS} FROM import_mapping_profiles ORDER BY name`,
-      { type: QueryTypes.SELECT },
+      `SELECT ${PROFILE_COLS} FROM import_mapping_profiles WHERE kind IN (:kinds) ORDER BY name`,
+      { replacements: { kinds: [...kinds] }, type: QueryTypes.SELECT },
     );
   },
 
-  async findProfile(id: string, transaction?: Transaction, lock = false) {
+  /** A profile of one of `kinds`; another kind's profile is not found. */
+  async findProfile(
+    id: string,
+    transaction?: Transaction,
+    lock = false,
+    kinds: readonly ProfileKind[] = EMPLOYEE_KINDS,
+  ) {
     const rows = await sequelize.query<ProfileRow>(
-      `SELECT ${PROFILE_COLS} FROM import_mapping_profiles WHERE id = :id${lock ? ' FOR UPDATE' : ''}`,
-      { replacements: { id }, type: QueryTypes.SELECT, ...tx(transaction) },
+      `SELECT ${PROFILE_COLS} FROM import_mapping_profiles
+       WHERE id = :id AND kind IN (:kinds)${lock ? ' FOR UPDATE' : ''}`,
+      { replacements: { id, kinds: [...kinds] }, type: QueryTypes.SELECT, ...tx(transaction) },
     );
     return rows[0] ?? null;
   },
 
-  /** The most recently updated employee profile for a header signature. */
-  async profileForSignature(signature: string, transaction?: Transaction) {
+  /** The most recently updated profile of `kind` for a header signature. */
+  async profileForSignature(
+    signature: string,
+    transaction?: Transaction,
+    kind: ProfileKind = 'EMPLOYEE',
+  ) {
     const rows = await sequelize.query<ProfileRow>(
       `SELECT ${PROFILE_COLS} FROM import_mapping_profiles
-       WHERE kind = 'EMPLOYEE' AND header_signature = :signature
+       WHERE kind = :kind AND header_signature = :signature
        ORDER BY updated_at DESC, id DESC LIMIT 1`,
-      { replacements: { signature }, type: QueryTypes.SELECT, ...tx(transaction) },
+      { replacements: { signature, kind }, type: QueryTypes.SELECT, ...tx(transaction) },
     );
     return rows[0] ?? null;
   },
@@ -519,19 +535,26 @@ export const importsRepository = {
     values: {
       name: string;
       headerSignature: string;
-      mapping: ColumnMapping;
+      mapping: Partial<Record<string, number>>;
       dateFormat: ImportDateFormat;
+      kind?: ProfileKind;
     },
     actorId: string,
     transaction: Transaction,
   ): Promise<ProfileRow> {
     const rows = await sequelize.query<ProfileRow>(
-      `INSERT INTO import_mapping_profiles (name, header_signature, mapping, date_format,
+      `INSERT INTO import_mapping_profiles (name, kind, header_signature, mapping, date_format,
          created_by, updated_by)
-       VALUES (:name, :headerSignature, CAST(:mapping AS jsonb), :dateFormat, :actorId, :actorId)
+       VALUES (:name, :kind, :headerSignature, CAST(:mapping AS jsonb), :dateFormat, :actorId,
+         :actorId)
        RETURNING ${PROFILE_COLS}`,
       {
-        replacements: { ...values, mapping: json(values.mapping), actorId },
+        replacements: {
+          ...values,
+          kind: values.kind ?? 'EMPLOYEE',
+          mapping: json(values.mapping),
+          actorId,
+        },
         type: QueryTypes.SELECT,
         transaction,
       },
@@ -539,13 +562,14 @@ export const importsRepository = {
     return rows[0]!;
   },
 
-  /** Conditional update: null when the stored version is not `version`. */
+  /** Conditional update: null when the stored version is not `version` or the kind differs. */
   async updateProfile(
     id: string,
     version: number,
     changes: { name?: string; mapping?: ColumnMapping; dateFormat?: ImportDateFormat },
     actorId: string,
     transaction: Transaction,
+    kinds: readonly ProfileKind[] = EMPLOYEE_KINDS,
   ): Promise<ProfileRow | null> {
     const rows = await sequelize.query<ProfileRow>(
       `UPDATE import_mapping_profiles SET
@@ -553,11 +577,12 @@ export const importsRepository = {
          mapping = COALESCE(CAST(:mapping AS jsonb), mapping),
          date_format = COALESCE(:dateFormat, date_format),
          version = version + 1, updated_at = now(), updated_by = :actorId
-       WHERE id = :id AND version = :version RETURNING ${PROFILE_COLS}`,
+       WHERE id = :id AND version = :version AND kind IN (:kinds) RETURNING ${PROFILE_COLS}`,
       {
         replacements: {
           id,
           version,
+          kinds: [...kinds],
           actorId,
           name: changes.name ?? null,
           mapping: json(changes.mapping),
@@ -570,11 +595,18 @@ export const importsRepository = {
     return rows[0] ?? null;
   },
 
-  async deleteProfile(id: string, transaction: Transaction): Promise<void> {
-    await sequelize.query('DELETE FROM import_mapping_profiles WHERE id = :id', {
-      replacements: { id },
-      transaction,
-    });
+  async deleteProfile(
+    id: string,
+    transaction: Transaction,
+    kinds: readonly ProfileKind[] = EMPLOYEE_KINDS,
+  ): Promise<void> {
+    await sequelize.query(
+      'DELETE FROM import_mapping_profiles WHERE id = :id AND kind IN (:kinds)',
+      {
+        replacements: { id, kinds: [...kinds] },
+        transaction,
+      },
+    );
   },
 };
 export type ImportsRepository = typeof importsRepository;

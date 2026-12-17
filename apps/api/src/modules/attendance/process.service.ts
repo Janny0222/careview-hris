@@ -118,6 +118,54 @@ const toEngineLog = (l: EngineLogRow): AttendanceLog => ({
   source: l.source,
 });
 
+/** What `computeChunk` reads: one chunk of employees over `[from, to]` (plus a day each side). */
+interface ChunkData {
+  from: string;
+  to: string;
+  status: StatusRow[];
+  resolution: Awaited<ReturnType<typeof loadResolutionData>>;
+  holidayRows: Awaited<ReturnType<Pick<typeof holidaysService, 'forRange'>['forRange']>>;
+  policyPeriods: PolicyPeriod[];
+  logs: EngineLogRow[];
+  resolutions: Awaited<ReturnType<AttendanceRepository['resolutions']>>;
+  breaks: { employeeId: string; workDate: string; minutes: number }[];
+  existing: Awaited<ReturnType<AttendanceRepository['existingRecords']>>;
+  payPeriods: Awaited<ReturnType<AttendanceRepository['periods']>>;
+}
+
+interface ChunkOutcome {
+  /** Days the engine computed (`hasLiveLogs`: at least one log that is not voided). */
+  days: { employeeId: string; workDate: string; hasLiveLogs: boolean; write: RecordWrite }[];
+  /** Days that get no record: not active, unscheduled without logs, or no policy in force. */
+  skipped: {
+    employeeId: string;
+    workDate: string;
+    reason: 'INACTIVE' | 'NO_RECORD' | 'NO_POLICY';
+  }[];
+  unchanged: number;
+  errors: ProcessResult['errors'];
+}
+
+export interface PreviewRangeInput {
+  employeeIds: string[];
+  from: string;
+  to: string;
+  /** Logs treated as stored (ids need only be unique). */
+  extraLogs?: EngineLogRow[];
+  /** Stored logs treated as voided. */
+  voidLogIds?: string[];
+  /** Declared breaks that replace the stored ones of their day (null: no declared break). */
+  declaredBreaks?: { employeeId: string; workDate: string; minutes: number | null }[];
+}
+
+/** A day `previewRange` computed; `record` is null for an active day that gets no record. */
+export interface PreviewDay {
+  employeeId: string;
+  workDate: string;
+  hasLogs: boolean;
+  record: RecordWrite | null;
+}
+
 export function createProcessService(
   deps: {
     repo?: AttendanceRepository;
@@ -228,11 +276,35 @@ export function createProcessService(
     const dates = dateRange(from, to).filter((d) => !locked.has(d));
     if (dates.length === 0) return;
 
+    const data = await loadChunk(ids, from, to, t);
+    await afterRead?.(ids);
+
+    const out = computeChunk(data, ids, dates, true);
+    result.errors.push(...out.errors);
+    result.unchanged += out.unchanged;
+    const existingKeys = new Set(data.existing.map((r) => shiftKey(r.employeeId, r.workDate)));
+    const removals = out.skipped
+      .filter(
+        (s) => s.reason !== 'NO_POLICY' && existingKeys.has(shiftKey(s.employeeId, s.workDate)),
+      )
+      .map(({ employeeId, workDate }) => ({ employeeId, workDate }));
+    result.removed += await repo.deleteRecords(removals, t);
+    result.written += await repo.upsertRecords(
+      out.days.map((d) => d.write),
+      t,
+    );
+  }
+
+  /** Everything the engine needs for `ids` over `[from, to]`, a fixed number of queries. */
+  async function loadChunk(
+    ids: string[],
+    from: string,
+    to: string,
+    t?: Transaction,
+  ): Promise<ChunkData> {
     // Neighbouring days compete for logs near the range edges (an overnight OUT, an early IN).
     const extFrom = addDays(from, -1);
     const extTo = addDays(to, 1);
-    const extDates = dateRange(extFrom, extTo);
-
     const status = await repo.statusRows(ids, from, to, t);
     const resolution = await loadResolutionData(ids, extFrom, extTo, t);
     const branchIds = [...new Set(resolution.employment.map((e) => e.branchId))];
@@ -248,33 +320,62 @@ export function createProcessService(
     const breaks = await repo.declaredBreaks(ids, from, to, t);
     const existing = await repo.existingRecords(ids, from, to, t);
     const payPeriods = await repo.periods(from, to, t);
-    await afterRead?.(ids);
+    return {
+      from,
+      to,
+      status,
+      resolution,
+      holidayRows,
+      policyPeriods,
+      logs,
+      resolutions,
+      breaks,
+      existing,
+      payPeriods,
+    };
+  }
 
-    const active = activeDays(status, from, to);
-    const logsByEmployee = groupBy(logs, (l) => l.employeeId);
+  /**
+   * Pure: runs the engine for every (employee, date) of `dates` on loaded data and writes
+   * nothing. With `respectExisting`, approved records are left alone and a record whose input
+   * hash is unchanged is counted as unchanged instead of recomputed (the processing path); the
+   * preview passes false to get every day.
+   */
+  function computeChunk(
+    data: ChunkData,
+    ids: string[],
+    dates: string[],
+    respectExisting: boolean,
+  ): ChunkOutcome {
+    const out: ChunkOutcome = { days: [], skipped: [], unchanged: 0, errors: [] };
+    const extDates = dateRange(addDays(data.from, -1), addDays(data.to, 1));
+    const { resolution, policyPeriods } = data;
+    const active = activeDays(data.status, data.from, data.to);
+    const logsByEmployee = groupBy(data.logs, (l) => l.employeeId);
     const employmentByEmployee = groupBy(resolution.employment, (e) => e.employeeId);
-    const holidaysByDate = groupBy(holidayRows, (h) => h.date);
+    const holidaysByDate = groupBy(data.holidayRows, (h) => h.date);
     const resolutionByKey = new Map(
-      resolutions.map((r) => [shiftKey(r.employeeId, r.workDate), r]),
+      data.resolutions.map((r) => [shiftKey(r.employeeId, r.workDate), r]),
     );
-    const breakByKey = new Map(breaks.map((b) => [shiftKey(b.employeeId, b.workDate), b.minutes]));
-    const existingByKey = new Map(existing.map((r) => [shiftKey(r.employeeId, r.workDate), r]));
+    const breakByKey = new Map(
+      data.breaks.map((b) => [shiftKey(b.employeeId, b.workDate), b.minutes]),
+    );
+    const existingByKey = new Map(
+      data.existing.map((r) => [shiftKey(r.employeeId, r.workDate), r]),
+    );
     const periodOn = (d: string) =>
-      payPeriods.find((p) => p.startDate <= d && p.endDate >= d)?.id ?? null;
-
-    const writes: RecordWrite[] = [];
-    const removals: { employeeId: string; workDate: string }[] = [];
+      data.payPeriods.find((p) => p.startDate <= d && p.endDate >= d)?.id ?? null;
 
     for (const employeeId of ids) {
       let shifts: Map<string, ShiftInstance>;
       let scheduleError: string | undefined;
       try {
-        shifts = resolveFromData(resolution, [employeeId], extFrom, extTo);
+        shifts = resolveFromData(resolution, [employeeId], extDates[0]!, extDates.at(-1)!);
       } catch (err) {
         // Only stored data that broke the "every day key listed" invariant gets here.
         scheduleError = 'SCHEDULE_INVALID';
         shifts = new Map();
-        result.errors.push({
+        out.errors.push({
           employeeId,
           code: scheduleError,
           message: err instanceof Error ? err.message : String(err),
@@ -292,25 +393,23 @@ export function createProcessService(
 
       for (const workDate of dates) {
         const key = shiftKey(employeeId, workDate);
-        const before = existingByKey.get(key);
+        const before = respectExisting ? existingByKey.get(key) : undefined;
         if (before?.approved) continue;
-        const drop = () => {
-          if (before) removals.push({ employeeId, workDate });
-        };
         if (!active.get(employeeId)?.has(workDate)) {
-          drop();
+          out.skipped.push({ employeeId, workDate, reason: 'INACTIVE' });
           continue;
         }
         const policy = policyOn(policyPeriods, workDate);
         if (!policy) {
           if (!policyMissing) {
-            result.errors.push({
+            out.errors.push({
               employeeId,
               code: 'NO_ACTIVE_POLICY',
               message: `No active attendance policy covers ${workDate}`,
             });
           }
           policyMissing = true;
+          out.skipped.push({ employeeId, workDate, reason: 'NO_POLICY' });
           continue;
         }
 
@@ -322,7 +421,7 @@ export function createProcessService(
         const hasLiveLogs = dayLogs.some((l) => !voided.has(l.id)) || liveStray.length > 0;
         // Decision 11: an unscheduled day without logs gets no record.
         if (shift === null && !scheduleError && !hasLiveLogs && !dayResolution) {
-          drop();
+          out.skipped.push({ employeeId, workDate, reason: 'NO_RECORD' });
           continue;
         }
 
@@ -354,7 +453,7 @@ export function createProcessService(
           }),
         );
         if (before && before.inputHash === inputHash) {
-          result.unchanged += 1;
+          out.unchanged += 1;
           continue;
         }
 
@@ -386,17 +485,73 @@ export function createProcessService(
           inputHash,
           ...(scheduleError && { error: scheduleError }),
         };
-        writes.push(
-          toWrite(employeeId, workDate, shift, r, computedFrom, payrollPeriodId, scheduleError),
+        const write = toWrite(
+          employeeId,
+          workDate,
+          shift,
+          r,
+          computedFrom,
+          payrollPeriodId,
+          scheduleError,
         );
+        out.days.push({ employeeId, workDate, hasLiveLogs, write });
       }
     }
-
-    result.removed += await repo.deleteRecords(removals, t);
-    result.written += await repo.upsertRecords(writes, t);
+    return out;
   }
 
-  return { processRange };
+  /**
+   * The records `processRange` would compute for `[from, to]` if `extraLogs` were stored,
+   * `voidLogIds` voided and `declaredBreaks` declared, without writing or locking anything (the
+   * DTR import preview). Locked dates and approved records are computed like any other day.
+   * Days on which an employee is not active for processing are absent; an active day that would
+   * get no record (unscheduled, no logs) is `record: null`.
+   */
+  async function previewRange(input: PreviewRangeInput): Promise<PreviewDay[]> {
+    const { from, to } = input;
+    if (to < from) return [];
+    const ids = [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort();
+    const dates = dateRange(from, to);
+    const voids = new Set(input.voidLogIds ?? []);
+    const days: PreviewDay[] = [];
+    for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
+      const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
+      const inChunk = new Set(chunk);
+      const data = await loadChunk(chunk, from, to);
+      data.logs = [
+        ...data.logs.map((l) => (voids.has(l.id) ? { ...l, voided: true } : l)),
+        ...(input.extraLogs ?? []).filter((l) => inChunk.has(l.employeeId)),
+      ];
+      const declared = (input.declaredBreaks ?? []).filter((b) => inChunk.has(b.employeeId));
+      const replaced = new Set(declared.map((b) => shiftKey(b.employeeId, b.workDate)));
+      data.breaks = [
+        ...data.breaks.filter((b) => !replaced.has(shiftKey(b.employeeId, b.workDate))),
+        ...declared.flatMap((b) => (b.minutes === null ? [] : [{ ...b, minutes: b.minutes }])),
+      ];
+      const out = computeChunk(data, chunk, dates, false);
+      for (const d of out.days) {
+        days.push({
+          employeeId: d.employeeId,
+          workDate: d.workDate,
+          hasLogs: d.hasLiveLogs,
+          record: d.write,
+        });
+      }
+      for (const s of out.skipped) {
+        if (s.reason === 'NO_RECORD') {
+          days.push({
+            employeeId: s.employeeId,
+            workDate: s.workDate,
+            hasLogs: false,
+            record: null,
+          });
+        }
+      }
+    }
+    return days;
+  }
+
+  return { processRange, previewRange };
 }
 
 function toWrite(

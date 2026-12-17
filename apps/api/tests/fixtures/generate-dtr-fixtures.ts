@@ -54,6 +54,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const OUT_A = resolve(here, 'dtr-format-a.xlsx');
 const OUT_B = resolve(here, 'dtr-format-b.xlsx');
 const FIXED_DATE = new Date(Date.UTC(2026, 0, 1));
+/**
+ * fflate writes a zip entry's DOS mtime from the Date's local-time getters, so a UTC instant gives
+ * different bytes per machine timezone. Local midnight has the same local fields in every
+ * timezone, so the output is byte-identical anywhere.
+ */
+const ZIP_MTIME = new Date(2026, 0, 1);
 
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -449,7 +455,7 @@ async function toStableBuffer(wb: ExcelJS.Workbook): Promise<Buffer> {
   const files = unzipSync(new Uint8Array(await wb.xlsx.writeBuffer()));
   const out: Zippable = {};
   for (const name of Object.keys(files).sort())
-    out[name] = [files[name]!, { level: 9, mtime: FIXED_DATE }];
+    out[name] = [files[name]!, { level: 9, mtime: ZIP_MTIME }];
   return Buffer.from(zipSync(out));
 }
 

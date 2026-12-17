@@ -11,6 +11,10 @@ import {
   importRowsQuerySchema,
   listImportsQuerySchema,
   updateMappingProfileSchema,
+  dtrMappingSchema,
+  dtrProfilesQuerySchema,
+  dtrTemplateQuerySchema,
+  listDtrImportsQuerySchema,
   archiveEmployeeSchema,
   archiveOrgSchema,
   bankAccountSchema,
@@ -1127,6 +1131,150 @@ export const routeRegistry: readonly RouteSpec[] = [
     path: '/api/v1/import-mapping-profiles/:id',
     permission: 'employee:import',
     docs: { summary: 'Delete a mapping profile', params: idParam, status: 204 },
+  },
+
+  // DTR (biometric time log) imports (Phase 4): upload, mapping, validation job, preview. The
+  // commit step is added by Task 9. Static paths are listed (and bound) before `/:id` (F39).
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/template',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Download a DTR template (format A: raw logs, B: daily summary)',
+      description:
+        'An .xlsx attachment (careview-dtr-raw-template.xlsx or careview-dtr-daily-template.xlsx) with an Instructions sheet.',
+      query: dtrTemplateQuerySchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/mapping-profiles',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'List saved DTR column-mapping profiles (kinds DTR_A and DTR_B only)',
+      query: dtrProfilesQuerySchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-imports/mapping-profiles',
+    permission: 'attendance:import',
+    docs: {
+      summary: "Save a DTR batch's mapping as a named profile of its format",
+      description:
+        'Copies the mapping, date format and header signature of the batch; a later upload of that format with the same headers is mapped automatically. 409 INVALID_STATE when a required column is unmapped; 409 CONFLICT on a duplicate name.',
+      body: createMappingProfileSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/attendance-imports/mapping-profiles/:id',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Delete a DTR mapping profile (404 for an employee profile)',
+      params: idParam,
+      status: 204,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'List DTR import batches',
+      query: listDtrImportsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-imports',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Upload a DTR file (multipart: file, format, rangeStart, rangeEnd)',
+      description:
+        'multipart/form-data: file (.xlsx or UTF-8 .csv; 422 FILE_REJECTED otherwise or when no header is found), format A or B, rangeStart and rangeEnd (YYYY-MM-DD, at most 31 days; 400 otherwise). Answers 201 { batch, detection, sampleRows, profileApplied, duplicateFile }: status MAPPED when a saved profile of the format matches the headers, else PARSED. duplicateFile { batchId, code: DUPLICATE_FILE } names an earlier confirmed batch of the same file (sha256) with an overlapping range; confirming then needs an override reason. Audited as dtr.uploaded with the sha256 only.',
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/:id',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Get a DTR import batch with its stats and duplicate-file state',
+      params: idParam,
+    },
+  },
+  {
+    method: 'PUT',
+    path: '/api/v1/attendance-imports/:id/mapping',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Set the sheet, header row, column mapping and date format',
+      description:
+        "From PARSED, MAPPED or VALIDATED (409 INVALID_STATE otherwise); clears staged rows and sets MAPPED. Only the format's fields, every required one mapped (400). 409 VERSION_CONFLICT on a stale version. Audited as dtr.mapped.",
+      params: idParam,
+      body: dtrMappingSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-imports/:id/validate',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Start the DTR validation job',
+      description:
+        'From MAPPED only (409 INVALID_STATE otherwise). Sets VALIDATING and answers 202 { jobId }; poll GET /jobs/:id, then the batch. The job audits dtr.validated.',
+      params: idParam,
+      status: 202,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/:id/rows',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Staged DTR rows with their issues and normalized logs',
+      params: idParam,
+      query: importRowsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-imports/:id/cancel',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Cancel a DTR batch before it is confirmed',
+      description:
+        '409 INVALID_STATE once confirmed. Staged rows are deleted. Audited as dtr.cancelled.',
+      params: idParam,
+      body: cancelImportSchema,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/:id/error-report',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Download the DTR error report (.xlsx of the INVALID and DUPLICATE rows)',
+      description:
+        '404 until validation has produced one; 409 FILE_NOT_AVAILABLE if the file is gone. Audited as dtr.error_report.downloaded.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance-imports/:id/preview',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Calendar strip of a validated batch: complete, incomplete, missing, rest, holiday',
+      description:
+        "For each matched employee and each date of the range on which they are active: the attendance engine run in memory on stored logs plus this batch's usable logs (nothing is written). ambiguousDays lists days with logs that need review or whose log types were inferred. 409 INVALID_STATE unless VALIDATED.",
+      params: idParam,
+    },
   },
 
   // Background jobs. `permission: null` on purpose: the creator may read their own job even

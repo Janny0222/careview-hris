@@ -33,7 +33,9 @@ describe('audit log', () => {
   it('records 3 entries and verifyChain returns ok with count 3', async () => {
     await auditService.record(entry({ resourceId: 'a', actorUserId: ACTOR, reason: 'why' }));
     await auditService.record(entry({ resourceId: 'b', before: { n: 1 }, after: { n: 2 } }));
-    await auditService.record(entry({ action: 'auth.login', resourceId: undefined, actorIp: '1.2.3.4' }));
+    await auditService.record(
+      entry({ action: 'auth.login', resourceId: undefined, actorIp: '1.2.3.4' }),
+    );
     expect(await auditService.verifyChain()).toEqual({ ok: true, count: 3 });
     const r = await rows();
     expect(r[0]?.prev_hash).toBe(GENESIS_HASH);
@@ -64,7 +66,9 @@ describe('audit log', () => {
     await expect(testSequelize.query("UPDATE audit.audit_logs SET action = 'x'")).rejects.toThrow(
       /append-only/,
     );
-    await expect(testSequelize.query('DELETE FROM audit.audit_logs')).rejects.toThrow(/append-only/);
+    await expect(testSequelize.query('DELETE FROM audit.audit_logs')).rejects.toThrow(
+      /append-only/,
+    );
   });
 
   it('tampering via the owner role is detected at the tampered id', async () => {
@@ -72,13 +76,17 @@ describe('audit log', () => {
     await auditService.record(entry({ resourceId: 'b' }));
     await auditService.record(entry({ resourceId: 'c' }));
     const target = (await rows())[1]?.id;
-    await testSequelize.query('ALTER TABLE audit.audit_logs DISABLE TRIGGER audit_logs_append_only');
+    await testSequelize.query(
+      'ALTER TABLE audit.audit_logs DISABLE TRIGGER audit_logs_append_only',
+    );
     try {
       await testSequelize.query("UPDATE audit.audit_logs SET action = 'x' WHERE id = :id", {
         replacements: { id: target },
       });
     } finally {
-      await testSequelize.query('ALTER TABLE audit.audit_logs ENABLE TRIGGER audit_logs_append_only');
+      await testSequelize.query(
+        'ALTER TABLE audit.audit_logs ENABLE TRIGGER audit_logs_append_only',
+      );
     }
     expect(await auditService.verifyChain()).toEqual({ ok: false, brokenAtId: String(target) });
   });
@@ -86,13 +94,17 @@ describe('audit log', () => {
   it('deleting a middle row (trigger disabled) breaks the chain at the next row', async () => {
     for (const id of ['a', 'b', 'c']) await auditService.record(entry({ resourceId: id }));
     const r = await rows();
-    await testSequelize.query('ALTER TABLE audit.audit_logs DISABLE TRIGGER audit_logs_append_only');
+    await testSequelize.query(
+      'ALTER TABLE audit.audit_logs DISABLE TRIGGER audit_logs_append_only',
+    );
     try {
       await testSequelize.query('DELETE FROM audit.audit_logs WHERE id = :id', {
         replacements: { id: r[1]?.id },
       });
     } finally {
-      await testSequelize.query('ALTER TABLE audit.audit_logs ENABLE TRIGGER audit_logs_append_only');
+      await testSequelize.query(
+        'ALTER TABLE audit.audit_logs ENABLE TRIGGER audit_logs_append_only',
+      );
     }
     expect(await auditService.verifyChain()).toEqual({ ok: false, brokenAtId: String(r[2]?.id) });
   });
@@ -156,7 +168,12 @@ describe('audit log', () => {
     await auditService.record(
       entry({
         resourceId: undefined,
-        before: { b: 2, a: [3, { z: 1, y: undefined }], d: new Date('2026-01-01T00:00:00.123Z'), big: 1e21 },
+        before: {
+          b: 2,
+          a: [3, { z: 1, y: undefined }],
+          d: new Date('2026-01-01T00:00:00.123Z'),
+          big: 1e21,
+        },
         after: 'plain string',
       }),
     );
@@ -170,8 +187,15 @@ describe('audit log', () => {
 describe('getAuditContext', () => {
   it('reads user, ip and correlation id defensively', () => {
     const base = { ip: '9.9.9.9', id: 'cid' } as never;
-    expect(getAuditContext(base)).toEqual({ actorUserId: null, actorIp: '9.9.9.9', correlationId: 'cid' });
-    expect(getAuditContext({ ...(base as object), auth: { userId: ACTOR, sessionId: 's1' } } as never).actorUserId).toBe(ACTOR);
+    expect(getAuditContext(base)).toEqual({
+      actorUserId: null,
+      actorIp: '9.9.9.9',
+      correlationId: 'cid',
+    });
+    expect(
+      getAuditContext({ ...(base as object), auth: { userId: ACTOR, sessionId: 's1' } } as never)
+        .actorUserId,
+    ).toBe(ACTOR);
   });
 
   it('createApp exposes req.auditContext reflecting later-set req.auth', async () => {
@@ -210,7 +234,9 @@ describe('GET audit logs (handler mounted by test)', () => {
   });
 
   it('filters by action, resourceType, resourceId, actorUserId and date range', async () => {
-    await auditService.record(entry({ action: 'auth.login', resourceType: 'session', resourceId: 's1' }));
+    await auditService.record(
+      entry({ action: 'auth.login', resourceType: 'session', resourceId: 's1' }),
+    );
     await auditService.record(entry({ resourceId: 'u1', actorUserId: ACTOR }));
     await auditService.record(entry({ resourceId: 'u2' }));
     const get = (q: string) => request(app()).get(`/test/audit-logs?${q}`);
@@ -220,7 +246,9 @@ describe('GET audit logs (handler mounted by test)', () => {
     expect((await get(`actorUserId=${ACTOR}`)).body.meta.total).toBe(1);
     expect((await get('from=2999-01-01T00:00:00Z')).body.meta.total).toBe(0);
     expect((await get('to=2999-01-01T00:00:00Z')).body.meta.total).toBe(3);
-    expect((await get('from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z')).body.meta.total).toBe(3);
+    expect((await get('from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z')).body.meta.total).toBe(
+      3,
+    );
   });
 
   it.each([
@@ -236,8 +264,7 @@ describe('GET audit logs (handler mounted by test)', () => {
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });
 
-  it('AUDIT_ACTIONS holds the 65 fixed action names', () => {
-    expect(AUDIT_ACTIONS).toHaveLength(65);
+  it('AUDIT_ACTIONS holds the 71 fixed action names', () => {
+    expect(AUDIT_ACTIONS).toHaveLength(71);
   });
 });
-

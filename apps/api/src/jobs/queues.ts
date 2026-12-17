@@ -6,6 +6,7 @@ export const QUEUES = {
   fileScan: 'file-scan',
   employeeImport: 'employee-import',
   attendanceProcess: 'attendance-process',
+  dtrImport: 'dtr-import',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -44,6 +45,14 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
     retryLimit: 3,
     retryDelay: 15,
     expireInSeconds: 1800,
+  },
+  // One DTR file is at most a 31-day range; validation reads it in one pass. Commit (Task 9)
+  // shares the queue: an hour is far above either step's expected run time.
+  [QUEUES.dtrImport]: {
+    policy: 'exclusive',
+    retryLimit: 2,
+    retryDelay: 30,
+    expireInSeconds: 3600,
   },
 };
 

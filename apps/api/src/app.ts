@@ -47,6 +47,7 @@ import {
   attendanceService,
   ownAttendanceRoutes,
 } from './modules/attendance/index.ts';
+import { createDtrImportsService, dtrImportsRoutes } from './modules/attendance-imports/index.ts';
 import { employeesRoutes, employeesService, selfRoutes } from './modules/employees/index.ts';
 import { createDocumentsService, documentsRoutes } from './modules/documents/index.ts';
 import {
@@ -150,6 +151,8 @@ export function createApp(deps: AppDeps = {}): express.Express {
   const importsService = createImportsService({ storage });
   routes.mount('/api/v1/employee-imports', (r) => importsRoutes(r, importsService));
   routes.mount('/api/v1/import-mapping-profiles', (r) => mappingProfilesRoutes(r, importsService));
+  const dtrImportsService = createDtrImportsService({ storage });
+  routes.mount('/api/v1/attendance-imports', (r) => dtrImportsRoutes(r, dtrImportsService));
   routes.mount('/api/v1/jobs', (r) => jobsRoutes(r));
   routes.mount('/api/v1/audit-logs', (r) => auditRoutes(r));
   routes.assertComplete();

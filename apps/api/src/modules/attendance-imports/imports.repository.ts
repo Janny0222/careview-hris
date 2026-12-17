@@ -1,0 +1,412 @@
+import type {
+  DtrFormat,
+  DtrImportStats,
+  DtrIssueCode,
+  ImportBatchStatus,
+  ImportIssueCode,
+  ImportRowStatus,
+} from '@careview/shared';
+import type { DtrColumnMapping, ImportDateFormat, ListDtrImportsQuery } from '@careview/validation';
+import { QueryTypes, type Transaction } from 'sequelize';
+import { sequelize } from '../../db/sequelize.ts';
+import { manilaLocal } from '../attendance/attendance.repository.ts';
+
+export type DtrRowIssueCode = DtrIssueCode | ImportIssueCode;
+
+export interface DtrIssue {
+  code: DtrRowIssueCode;
+  field?: string;
+  severity: 'ERROR' | 'WARNING';
+  message: string;
+}
+
+/** A log a staged row becomes at commit; `at` is Manila wall time `YYYY-MM-DDTHH:mm:ss`. */
+export interface DtrLogPayload {
+  at: string;
+  type: 'IN' | 'OUT' | null;
+  deviceId: string | null;
+}
+
+/**
+ * The normalized row (`attendance_import_rows.payload`). Format A: one log, no work date. Format
+ * B: an IN and an OUT log (device `SUMMARY`), the work date, the declared break and, for a
+ * SUMMARY_CHANGED row, the stored live SUMMARY logs of that day the commit voids (F12).
+ */
+export interface DtrRowPayload {
+  logs: DtrLogPayload[];
+  workDate: string | null;
+  breakMinutes: number | null;
+  remarks?: string | null;
+  supersedes?: string[];
+}
+
+export interface DtrBatchRow {
+  id: string;
+  format: DtrFormat;
+  rangeStart: string;
+  rangeEnd: string;
+  fileId: string;
+  fileSha256: string;
+  originalName: string;
+  status: ImportBatchStatus;
+  sheetName: string | null;
+  headerRow: number | null;
+  headers: string[] | null;
+  columnMapping: DtrColumnMapping | null;
+  dateFormat: ImportDateFormat;
+  mappingProfileId: string | null;
+  overrideReason: string | null;
+  stats: DtrImportStats | null;
+  errorReportFileId: string | null;
+  validateJobId: string | null;
+  commitJobId: string | null;
+  uploadedBy: string | null;
+  confirmedBy: string | null;
+  confirmedAt: Date | null;
+  completedAt: Date | null;
+  version: number;
+  createdAt: Date;
+  updatedAt: Date;
+  updatedBy: string | null;
+}
+
+export interface DtrStagedRow {
+  rowNo: number;
+  employeeNo: string | null;
+  employeeId: string | null;
+  payload: DtrRowPayload;
+  status: ImportRowStatus;
+  issues: DtrIssue[];
+}
+
+export interface DtrStoredRow extends DtrStagedRow {
+  committedAt: Date | null;
+}
+
+/** A live (not voided) stored SUMMARY log of a Format B day. */
+export interface StoredSummaryLog {
+  id: string;
+  employeeNo: string;
+  workDate: string | null;
+  at: string;
+  type: 'IN' | 'OUT' | null;
+}
+
+const BATCH_COLS = `id, format, to_char(range_start, 'YYYY-MM-DD') AS "rangeStart",
+  to_char(range_end, 'YYYY-MM-DD') AS "rangeEnd", file_id AS "fileId",
+  file_sha256 AS "fileSha256", original_name AS "originalName", status, sheet_name AS "sheetName",
+  header_row AS "headerRow", headers, column_mapping AS "columnMapping",
+  date_format AS "dateFormat", mapping_profile_id AS "mappingProfileId",
+  override_reason AS "overrideReason", stats, error_report_file_id AS "errorReportFileId",
+  validate_job_id AS "validateJobId", commit_job_id AS "commitJobId",
+  uploaded_by AS "uploadedBy", confirmed_by AS "confirmedBy", confirmed_at AS "confirmedAt",
+  completed_at AS "completedAt", version, created_at AS "createdAt", updated_at AS "updatedAt",
+  updated_by AS "updatedBy"`;
+
+const ROW_COLS = `row_no AS "rowNo", employee_no AS "employeeNo", employee_id AS "employeeId",
+  payload, status, issues, committed_at AS "committedAt"`;
+
+/** Batch states whose file counts as imported for the duplicate-file rule (doc 08 §6). */
+const IMPORTED_STATUSES: readonly ImportBatchStatus[] = [
+  'CONFIRMED',
+  'PROCESSING',
+  'COMPLETED',
+  'FAILED',
+];
+
+const tx = (transaction?: Transaction) => (transaction ? { transaction } : {});
+const json = (v: unknown) => (v === null || v === undefined ? null : JSON.stringify(v));
+
+/** Batch columns a write may set, keyed as the code names them. */
+export interface DtrBatchChanges {
+  status?: ImportBatchStatus;
+  sheetName?: string | null;
+  headerRow?: number | null;
+  headers?: string[] | null;
+  columnMapping?: DtrColumnMapping | null;
+  dateFormat?: ImportDateFormat;
+  mappingProfileId?: string | null;
+  overrideReason?: string | null;
+  stats?: DtrImportStats | null;
+  errorReportFileId?: string | null;
+  validateJobId?: string | null;
+  commitJobId?: string | null;
+  confirmedBy?: string | null;
+  confirmedAt?: Date | null;
+  completedAt?: Date | null;
+}
+
+const CHANGE_COLUMNS: Record<keyof DtrBatchChanges, { col: string; jsonb?: true }> = {
+  status: { col: 'status' },
+  sheetName: { col: 'sheet_name' },
+  headerRow: { col: 'header_row' },
+  headers: { col: 'headers', jsonb: true },
+  columnMapping: { col: 'column_mapping', jsonb: true },
+  dateFormat: { col: 'date_format' },
+  mappingProfileId: { col: 'mapping_profile_id' },
+  overrideReason: { col: 'override_reason' },
+  stats: { col: 'stats', jsonb: true },
+  errorReportFileId: { col: 'error_report_file_id' },
+  validateJobId: { col: 'validate_job_id' },
+  commitJobId: { col: 'commit_job_id' },
+  confirmedBy: { col: 'confirmed_by' },
+  confirmedAt: { col: 'confirmed_at' },
+  completedAt: { col: 'completed_at' },
+};
+
+export const dtrImportsRepository = {
+  async insertBatch(
+    values: {
+      format: DtrFormat;
+      rangeStart: string;
+      rangeEnd: string;
+      fileId: string;
+      fileSha256: string;
+      originalName: string;
+      status: ImportBatchStatus;
+      sheetName: string;
+      headerRow: number;
+      headers: string[];
+      columnMapping: Partial<Record<string, number>>;
+      dateFormat: ImportDateFormat;
+      mappingProfileId: string | null;
+      actorId: string;
+    },
+    transaction: Transaction,
+  ): Promise<DtrBatchRow> {
+    const rows = await sequelize.query<DtrBatchRow>(
+      `INSERT INTO attendance_import_batches (format, range_start, range_end, file_id,
+         file_sha256, original_name, status, sheet_name, header_row, headers, column_mapping,
+         date_format, mapping_profile_id, uploaded_by, created_by, updated_by)
+       VALUES (:format, :rangeStart, :rangeEnd, :fileId, :fileSha256, :originalName, :status,
+         :sheetName, :headerRow, CAST(:headers AS jsonb), CAST(:columnMapping AS jsonb),
+         :dateFormat, :mappingProfileId, :actorId, :actorId, :actorId)
+       RETURNING ${BATCH_COLS}`,
+      {
+        replacements: {
+          ...values,
+          headers: json(values.headers),
+          columnMapping: json(values.columnMapping),
+        },
+        type: QueryTypes.SELECT,
+        transaction,
+      },
+    );
+    return rows[0]!;
+  },
+
+  async findBatch(
+    id: string,
+    transaction?: Transaction,
+    lock = false,
+  ): Promise<DtrBatchRow | null> {
+    const rows = await sequelize.query<DtrBatchRow>(
+      `SELECT ${BATCH_COLS} FROM attendance_import_batches WHERE id = :id${lock ? ' FOR UPDATE' : ''}`,
+      { replacements: { id }, type: QueryTypes.SELECT, ...tx(transaction) },
+    );
+    return rows[0] ?? null;
+  },
+
+  async listBatches(q: ListDtrImportsQuery): Promise<{ rows: DtrBatchRow[]; total: number }> {
+    const where: string[] = [];
+    if (q.status) where.push('status = :status');
+    if (q.format) where.push('format = :format');
+    const clause = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    const replacements = {
+      status: q.status ?? null,
+      format: q.format ?? null,
+      limit: q.pageSize,
+      offset: (q.page - 1) * q.pageSize,
+    };
+    const [count] = await sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM attendance_import_batches ${clause}`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    const rows = await sequelize.query<DtrBatchRow>(
+      `SELECT ${BATCH_COLS} FROM attendance_import_batches ${clause}
+       ORDER BY created_at DESC, id DESC LIMIT :limit OFFSET :offset`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    return { rows, total: count?.n ?? 0 };
+  },
+
+  /** Applies `changes`, bumps the version and returns the row. */
+  async updateBatch(
+    id: string,
+    changes: DtrBatchChanges,
+    actorId: string | null,
+    transaction: Transaction,
+  ): Promise<DtrBatchRow> {
+    const sets: string[] = [];
+    const replacements: Record<string, unknown> = { id, actorId };
+    for (const [key, value] of Object.entries(changes)) {
+      const { col, jsonb } = CHANGE_COLUMNS[key as keyof DtrBatchChanges];
+      sets.push(jsonb ? `${col} = CAST(:c_${key} AS jsonb)` : `${col} = :c_${key}`);
+      replacements[`c_${key}`] = jsonb ? json(value) : (value ?? null);
+    }
+    const rows = await sequelize.query<DtrBatchRow>(
+      `UPDATE attendance_import_batches
+       SET ${[...sets, 'version = version + 1', 'updated_at = now()', 'updated_by = COALESCE(:actorId, updated_by)'].join(', ')}
+       WHERE id = :id RETURNING ${BATCH_COLS}`,
+      { replacements, type: QueryTypes.SELECT, transaction },
+    );
+    return rows[0]!;
+  },
+
+  /**
+   * The most recent other batch of the same file whose range overlaps `[start, end]` and that was
+   * confirmed (imported, importing or failed part way), or null (doc 08 §6).
+   */
+  async duplicateFileBatch(
+    sha256: string,
+    rangeStart: string,
+    rangeEnd: string,
+    excludeId: string,
+    transaction?: Transaction,
+  ): Promise<{ id: string } | null> {
+    const rows = await sequelize.query<{ id: string }>(
+      `SELECT id FROM attendance_import_batches
+       WHERE file_sha256 = :sha256 AND id <> :excludeId AND status IN (:statuses)
+         AND range_start <= CAST(:rangeEnd AS date) AND range_end >= CAST(:rangeStart AS date)
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      {
+        replacements: {
+          sha256,
+          excludeId,
+          rangeStart,
+          rangeEnd,
+          statuses: [...IMPORTED_STATUSES],
+        },
+        type: QueryTypes.SELECT,
+        ...tx(transaction),
+      },
+    );
+    return rows[0] ?? null;
+  },
+
+  async deleteRows(batchId: string, transaction: Transaction): Promise<void> {
+    await sequelize.query('DELETE FROM attendance_import_rows WHERE batch_id = :batchId', {
+      replacements: { batchId },
+      transaction,
+    });
+  },
+
+  /** Inserts staged rows (one statement per call; callers pass chunks). */
+  async insertRows(batchId: string, rows: DtrStagedRow[], transaction: Transaction): Promise<void> {
+    if (rows.length === 0) return;
+    const bind: unknown[] = [batchId];
+    const values = rows.map((r) => {
+      const base = bind.length;
+      bind.push(
+        r.rowNo,
+        r.employeeNo,
+        r.employeeId,
+        JSON.stringify(r.payload),
+        r.status,
+        JSON.stringify(r.issues),
+      );
+      const p = (i: number) => `$${base + i}`;
+      return `($1, ${p(1)}, ${p(2)}, ${p(3)}::uuid, ${p(4)}::jsonb, ${p(5)}, ${p(6)}::jsonb)`;
+    });
+    await sequelize.query(
+      `INSERT INTO attendance_import_rows (batch_id, row_no, employee_no, employee_id, payload,
+         status, issues) VALUES ${values.join(', ')}`,
+      { bind, transaction },
+    );
+  },
+
+  async listRows(
+    batchId: string,
+    q: { page: number; pageSize: number; status?: ImportRowStatus | undefined },
+  ): Promise<{ rows: DtrStoredRow[]; total: number }> {
+    const where = `batch_id = :batchId${q.status ? ' AND status = :status' : ''}`;
+    const replacements = {
+      batchId,
+      status: q.status ?? null,
+      limit: q.pageSize,
+      offset: (q.page - 1) * q.pageSize,
+    };
+    const [count] = await sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM attendance_import_rows WHERE ${where}`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    const rows = await sequelize.query<DtrStoredRow>(
+      `SELECT ${ROW_COLS} FROM attendance_import_rows WHERE ${where}
+       ORDER BY row_no LIMIT :limit OFFSET :offset`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    return { rows, total: count?.n ?? 0 };
+  },
+
+  /**
+   * VALID and WARNING rows matched to an employee, except ALREADY_IMPORTED ones: the rows whose
+   * logs a commit would add.
+   */
+  usableRows(batchId: string): Promise<DtrStoredRow[]> {
+    return sequelize.query<DtrStoredRow>(
+      `SELECT ${ROW_COLS} FROM attendance_import_rows
+       WHERE batch_id = :batchId AND status IN ('VALID', 'WARNING') AND employee_id IS NOT NULL
+         AND NOT issues @> '[{"code": "ALREADY_IMPORTED"}]'::jsonb
+       ORDER BY row_no`,
+      { replacements: { batchId }, type: QueryTypes.SELECT },
+    );
+  },
+
+  /**
+   * Idempotency keys ({@link logKey}, Manila wall time) of the stored logs of these
+   * employee numbers in `[fromTs, toTs)`, voided ones included (the unique key covers them).
+   */
+  async existingLogKeys(nos: string[], fromTs: string, toTs: string): Promise<Set<string>> {
+    const out = new Set<string>();
+    if (nos.length === 0) return out;
+    const rows = await sequelize.query<{
+      no: string;
+      at: string;
+      type: string | null;
+      deviceId: string | null;
+    }>(
+      `SELECT employee_no_raw AS no, ${manilaLocal('logged_at')} AS at, log_type AS type,
+         device_id AS "deviceId"
+       FROM raw_attendance_logs
+       WHERE employee_no_raw IN (:nos) AND logged_at >= CAST(:fromTs AS timestamptz)
+         AND logged_at < CAST(:toTs AS timestamptz)`,
+      { replacements: { nos, fromTs, toTs }, type: QueryTypes.SELECT },
+    );
+    for (const r of rows) out.add(logKey(r.no, r.at, r.type, r.deviceId));
+    return out;
+  },
+
+  /** Live stored SUMMARY logs (Format B) of these employee numbers in `[fromTs, toTs)`. */
+  summaryLogs(nos: string[], fromTs: string, toTs: string): Promise<StoredSummaryLog[]> {
+    if (nos.length === 0) return Promise.resolve([]);
+    return sequelize.query<StoredSummaryLog>(
+      `SELECT l.id, l.employee_no_raw AS "employeeNo", l.raw->>'workDate' AS "workDate",
+         ${manilaLocal('l.logged_at')} AS at, l.log_type AS type
+       FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
+       WHERE l.device_id = 'SUMMARY' AND v.log_id IS NULL AND l.employee_no_raw IN (:nos)
+         AND l.logged_at >= CAST(:fromTs AS timestamptz) AND l.logged_at < CAST(:toTs AS timestamptz)`,
+      { replacements: { nos, fromTs, toTs }, type: QueryTypes.SELECT },
+    );
+  },
+
+  /** `employee_no` and display name of these employees. */
+  employeeLabels(ids: string[]): Promise<{ id: string; employeeNo: string; name: string }[]> {
+    if (ids.length === 0) return Promise.resolve([]);
+    return sequelize.query(
+      `SELECT id, employee_no AS "employeeNo", last_name || ', ' || first_name AS name
+       FROM employees WHERE id IN (:ids) ORDER BY employee_no`,
+      { replacements: { ids }, type: QueryTypes.SELECT },
+    );
+  },
+};
+export type DtrImportsRepository = typeof dtrImportsRepository;
+
+/** The `raw_attendance_logs` idempotency key (Decision 15) as one string. */
+export function logKey(
+  employeeNo: string,
+  at: string,
+  type: string | null,
+  deviceId: string | null,
+): string {
+  return JSON.stringify([employeeNo, at, type, deviceId]);
+}

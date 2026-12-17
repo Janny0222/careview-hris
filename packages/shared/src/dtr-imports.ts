@@ -1,4 +1,4 @@
-/** DTR (daily time record) import constants. Task 7 adds the field definitions. */
+/** DTR (daily time record) import constants. */
 
 export const DTR_FORMATS = ['A', 'B'] as const;
 export type DtrFormat = (typeof DTR_FORMATS)[number];
@@ -19,6 +19,8 @@ export const DTR_ISSUE_CODES = [
   'PADDED',
   'NUMERIC_EMPLOYEE_NO',
   'MISSING_TYPE',
+  /** Format B: the day was imported before with different times or break (F12). */
+  'SUMMARY_CHANGED',
 ] as const;
 export type DtrIssueCode = (typeof DTR_ISSUE_CODES)[number];
 
@@ -89,3 +91,38 @@ export const DTR_TEMPLATE_FILE_NAMES = {
   A: 'careview-dtr-raw-template.xlsx',
   B: 'careview-dtr-daily-template.xlsx',
 } as const satisfies Record<DtrFormat, string>;
+
+/** Mapping profile kind of each DTR format (`import_mapping_profiles.kind`). */
+export const DTR_PROFILE_KINDS = { A: 'DTR_A', B: 'DTR_B' } as const satisfies Record<
+  DtrFormat,
+  string
+>;
+export type DtrProfileKind = (typeof DTR_PROFILE_KINDS)[DtrFormat];
+
+/** The device id of the logs a Format B (daily summary) row becomes (Decision 14). */
+export const DTR_SUMMARY_DEVICE_ID = 'SUMMARY';
+
+/**
+ * Row counts of a validated DTR batch. `unknownEmployee` rows are INVALID and counted in
+ * `invalid` too; `alreadyImported` rows are WARNING (skipped at commit) and counted in
+ * `warning` too.
+ */
+export interface DtrImportStats {
+  total: number;
+  valid: number;
+  warning: number;
+  invalid: number;
+  duplicate: number;
+  unknownEmployee: number;
+  alreadyImported: number;
+}
+
+/** A day of the import preview calendar strip (doc 08 §8). */
+export const DTR_PREVIEW_DAY_STATUSES = [
+  'complete',
+  'incomplete',
+  'missing',
+  'rest',
+  'holiday',
+] as const;
+export type DtrPreviewDayStatus = (typeof DTR_PREVIEW_DAY_STATUSES)[number];

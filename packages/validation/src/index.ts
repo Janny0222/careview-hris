@@ -11,3 +11,4 @@ export * from './periods.ts';
 export * from './schedules.ts';
 export * from './holidays.ts';
 export * from './attendance.ts';
+export * from './dtr-imports.ts';
