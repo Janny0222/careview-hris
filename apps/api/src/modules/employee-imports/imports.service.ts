@@ -1,10 +1,12 @@
 import { extname } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
+  EMPLOYEE_IMPORT_FIELDS,
   ORG_KINDS,
   type AuditAction,
   type ImportBatchStatus,
   type ImportCommitResult,
+  type ImportFieldKey,
   type ImportStats,
   type OrgKind,
 } from '@careview/shared';
@@ -54,7 +56,6 @@ import {
 } from './imports.repository.ts';
 import {
   buildErrorReport,
-  buildTemplate,
   cellToString,
   detectHeader,
   headerSignature,
@@ -62,7 +63,8 @@ import {
   readXlsx,
   type CellValue,
   type HeaderDetection,
-} from './parse/index.ts';
+} from '../../lib/spreadsheet/index.ts';
+import { buildTemplate } from './parse/template.ts';
 import { validateRows, type RowPayload, type SourceRow } from './validate-rows.ts';
 
 export type SourceKind = 'xlsx' | 'csv';
@@ -150,7 +152,10 @@ function headerTexts(cells: CellValue[]): string[] {
   return texts;
 }
 
-export interface Detection extends HeaderDetection {
+/** Alias matches a row needs to count as the employee import header. */
+const EMPLOYEE_MIN_HEADER_MATCHES = 3;
+
+export interface Detection extends HeaderDetection<ImportFieldKey> {
   headers: string[];
   sampleRows: string[][];
 }
@@ -179,7 +184,7 @@ export async function detectFile(
     for (const r of rows) grid[r.rowNo - 1] = r.cells.map(cellToString);
     return { name, rows: Array.from(grid, (r) => r ?? []) };
   });
-  const found = detectHeader(grids);
+  const found = detectHeader(grids, EMPLOYEE_IMPORT_FIELDS, EMPLOYEE_MIN_HEADER_MATCHES);
   if (!found) throw noHeader();
   const rows = sheets.get(found.sheetName)!;
   const header = rows.find((r) => r.rowNo === found.headerRow)!;

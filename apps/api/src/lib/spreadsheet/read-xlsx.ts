@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import ExcelJS from 'exceljs';
 import { Unzip, UnzipInflate, UnzipPassThrough, zipSync, type Zippable } from 'fflate';
-import { AppError } from '../../../utils/app-error.ts';
+import { AppError } from '../../utils/app-error.ts';
 import { cellValue, type CellValue } from './text.ts';
 
 export const MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;

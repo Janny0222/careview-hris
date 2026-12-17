@@ -12,18 +12,21 @@ import {
   FIXTURE_HEADER_ROW,
   FIXTURE_SHEET,
   FIXTURE_UNKNOWN_DEPARTMENT,
-} from '../../../../tests/fixtures/employee-import-contract.ts';
+} from '../../../tests/fixtures/employee-import-contract.ts';
 import { parseDateCell } from './dates.ts';
 import { buildErrorReport } from './error-report.ts';
-import { detectHeader, headerSignature } from './headers.ts';
+import { detectHeader as detectWith, headerSignature } from './headers.ts';
 import { readCsv } from './read-csv.ts';
 import { inspectXlsx, readXlsx, type XlsxRow } from './read-xlsx.ts';
-import { buildTemplate } from './template.ts';
+import { buildTemplate } from '../../modules/employee-imports/parse/template.ts';
 import { FORMULA_NO_VALUE, cellToString } from './text.ts';
 import { parseEmployeeNoCell, parseGovId, parseMoney } from './values.ts';
 
+const detectHeader = (sheets: { name: string; rows: string[][] }[]) =>
+  detectWith(sheets, EMPLOYEE_IMPORT_FIELDS, 3);
+
 const fixture = readFileSync(
-  resolve(import.meta.dirname, '../../../../tests/fixtures/employee-import-50.xlsx'),
+  resolve(import.meta.dirname, '../../../tests/fixtures/employee-import-50.xlsx'),
 );
 
 async function collect(buf: Buffer, maxRows = 1000): Promise<XlsxRow[]> {

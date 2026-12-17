@@ -1,5 +1,5 @@
 import { parse } from 'csv-parse/sync';
-import { AppError } from '../../../utils/app-error.ts';
+import { AppError } from '../../utils/app-error.ts';
 
 /** Parse a CSV upload into string rows (all values stay text, so `0007` stays `0007`). */
 export function readCsv(buf: Buffer, maxRows: number): string[][] {
