@@ -45,7 +45,10 @@ import {
 import {
   attendanceRoutes,
   attendanceService,
+  discrepanciesService,
   ownAttendanceRoutes,
+  periodApprovalService,
+  resolutionsService,
 } from './modules/attendance/index.ts';
 import {
   createDtrImportsService,
@@ -133,7 +136,9 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/company', (r) => companyRoutes(r, settingsService));
   routes.mount('/api/v1/settings', (r) => settingsRoutes(r, settingsService));
   routes.mount('/api/v1/org', (r) => organizationRoutes(r, organizationService));
-  routes.mount('/api/v1/payroll-periods', (r) => periodsRoutes(r, periodsService));
+  routes.mount('/api/v1/payroll-periods', (r) =>
+    periodsRoutes(r, periodsService, periodApprovalService),
+  );
   routes.mount('/api/v1/employees', (r) => employeesRoutes(r, employeesService, rbacService));
   routes.mount('/api/v1/employees', (r) => employeeScheduleRoutes(r, schedulesService));
   routes.mount('/api/v1/schedules', (r) => schedulesRoutes(r, schedulesService));
@@ -151,7 +156,12 @@ export function createApp(deps: AppDeps = {}): express.Express {
   routes.mount('/api/v1/holidays', (r) => holidaysRoutes(r, holidaysService));
   routes.mount('/api/v1/attendance-policies', (r) => policiesRoutes(r, policiesService));
   routes.mount('/api/v1/holiday-pay-rules', (r) => payRulesRoutes(r, payRulesService));
-  routes.mount('/api/v1/attendance', (r) => attendanceRoutes(r, attendanceService));
+  routes.mount('/api/v1/attendance', (r) =>
+    attendanceRoutes(r, attendanceService, {
+      discrepancies: discrepanciesService,
+      resolutions: resolutionsService,
+    }),
+  );
   const importsService = createImportsService({ storage });
   routes.mount('/api/v1/employee-imports', (r) => importsRoutes(r, importsService));
   routes.mount('/api/v1/import-mapping-profiles', (r) => mappingProfilesRoutes(r, importsService));

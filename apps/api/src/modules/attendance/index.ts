@@ -23,3 +23,20 @@ export type {
   ComputedFrom,
   ProcessResult,
 } from './attendance.models.ts';
+export {
+  createDiscrepanciesService,
+  discrepanciesService,
+  type DiscrepanciesService,
+} from './discrepancies.service.ts';
+export {
+  createResolutionsService,
+  resolutionsService,
+  type ResolutionsService,
+} from './resolutions.service.ts';
+export {
+  createPeriodApprovalService,
+  periodApprovalService,
+  type PeriodApprovalJob,
+  type PeriodApprovalResult,
+  type PeriodApprovalService,
+} from './period-approval.service.ts';

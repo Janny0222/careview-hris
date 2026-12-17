@@ -1,3 +1,4 @@
+import { DTR_SUPERSEDED_VOID_PREFIX } from '@careview/shared';
 import type {
   DtrFormat,
   DtrImportStats,
@@ -45,9 +46,10 @@ export interface DtrRowPayload {
 /**
  * The void reason a DTR commit writes for a log it supersedes: this prefix and the batch id
  * (`supersededReason`). Only voids with this reason are undone when a later import brings the
- * same log back; a void entered by a person (any other reason) always stands.
+ * same log back; a void entered by a person (any other reason, which may not use this reserved
+ * prefix) always stands.
  */
-export const SUPERSEDED_VOID_PREFIX = 'superseded by batch ';
+export const SUPERSEDED_VOID_PREFIX = DTR_SUPERSEDED_VOID_PREFIX;
 export const supersededReason = (batchId: string) => `${SUPERSEDED_VOID_PREFIX}${batchId}`;
 
 /** A stored log found by its idempotency key: its id and, when voided, the void reason. */

@@ -110,8 +110,23 @@ export const periodsRepository = {
     return rows[0] ? toDto(rows[0]) : null;
   },
 
-  /** Every date in `[from, to]` that lies inside an APPROVED period. */
+  /**
+   * Every date in `[from, to]` that lies inside an APPROVED period. With `t` (the locking form, for
+   * attendance writers) it first takes FOR SHARE on every period overlapping the range, held until
+   * `t` ends: an approval (FOR UPDATE on its period) waits for the writer to commit, and a writer
+   * that comes after the approval sees APPROVED. Writers take their employee advisory locks
+   * before calling this (lock order).
+   */
   async lockedDates(from: string, to: string, t?: Transaction): Promise<string[]> {
+    const replacements = { from, to };
+    if (t) {
+      await sequelize.query(
+        `SELECT id FROM payroll_periods
+         WHERE start_date <= CAST(:to AS date) AND end_date >= CAST(:from AS date)
+         ORDER BY id FOR SHARE`,
+        { replacements, type: QueryTypes.SELECT, transaction: t },
+      );
+    }
     const rows = await sequelize.query<{ d: string }>(
       `SELECT to_char(d, 'YYYY-MM-DD') AS d
        FROM payroll_periods p,
@@ -120,9 +135,42 @@ export const periodsRepository = {
        WHERE p.attendance_status = 'APPROVED'
          AND p.start_date <= CAST(:to AS date) AND p.end_date >= CAST(:from AS date)
        ORDER BY d`,
-      { replacements: { from, to }, type: QueryTypes.SELECT, ...tx(t) },
+      { replacements, type: QueryTypes.SELECT, ...tx(t) },
     );
     return rows.map((r) => r.d);
+  },
+
+  async get(id: string): Promise<PeriodDto | null> {
+    const rows = await sequelize.query<Row>(
+      `SELECT ${SELECT} FROM payroll_periods WHERE id = :id`,
+      {
+        replacements: { id },
+        type: QueryTypes.SELECT,
+      },
+    );
+    return rows[0] ? toDto(rows[0]) : null;
+  },
+
+  /**
+   * Sets the attendance status (the caller holds the row lock): APPROVED records who and when,
+   * OPEN clears them. Bumps the version.
+   */
+  async setAttendanceStatus(
+    id: string,
+    status: 'OPEN' | 'APPROVED',
+    actorId: string,
+    transaction: Transaction,
+  ): Promise<PeriodDto> {
+    const approved = status === 'APPROVED';
+    const rows = await sequelize.query<Row>(
+      `UPDATE payroll_periods SET attendance_status = :status,
+         approved_by = ${approved ? ':actorId' : 'NULL'}, approved_at = ${approved ? 'now()' : 'NULL'},
+         version = version + 1, updated_at = now(), updated_by = :actorId
+       WHERE id = :id
+       RETURNING ${SELECT}`,
+      { replacements: { id, status, actorId }, type: QueryTypes.SELECT, transaction },
+    );
+    return toDto(rows[0]!);
   },
 };
 export type PeriodsRepository = typeof periodsRepository;

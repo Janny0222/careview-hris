@@ -103,6 +103,12 @@ export type DtrProfileKind = (typeof DTR_PROFILE_KINDS)[DtrFormat];
 export const DTR_SUMMARY_DEVICE_ID = 'SUMMARY';
 
 /**
+ * The void reason prefix an import uses to supersede (and later restore) a summary log. Reserved:
+ * a manual void reason may not start with it (case-insensitive).
+ */
+export const DTR_SUPERSEDED_VOID_PREFIX = 'superseded by batch ';
+
+/**
  * Stats of a DTR batch. The first seven fields are ROW counts and keep their validation meaning
  * after the commit (doc 08 §7): `unknownEmployee` rows are INVALID and counted in `invalid` too;
  * `alreadyImported` rows (every log already stored) are WARNING and counted in `warning` too.

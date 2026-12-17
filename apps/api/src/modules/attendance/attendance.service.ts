@@ -7,7 +7,6 @@ import type {
 } from '@careview/validation';
 import { sequelize } from '../../db/sequelize.ts';
 import { AppError } from '../../utils/app-error.ts';
-import { logger } from '../../utils/logger.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { employeesRepository } from '../employees/employees.repository.ts';
@@ -129,19 +128,16 @@ export function createAttendanceService(
 
     /**
      * Adds MANUAL logs for one work date with one adjustment row per log and an
-     * `attendance.manual_entry` audit row, all in one transaction; then processes that day.
-     * A locked date is `409 PERIOD_LOCKED`; a log already stored is `409 LOG_EXISTS` (F27).
+     * `attendance.manual_entry` audit row, then processes that day (and D+1 when a log falls on
+     * it), all in one transaction: the employee's advisory lock first, then the locking form of
+     * the period check, so a period approval either sees the new logs already processed or makes
+     * this entry `409 PERIOD_LOCKED`. A log already stored is `409 LOG_EXISTS` (F27).
      */
     async manualEntry(
       input: ManualLogsInput,
       actorId: string,
       meta: RequestMeta,
-    ): Promise<{
-      logIds: string[];
-      record: AttendanceRecordDto | null;
-      /** Null when the synchronous recompute failed and a job was queued instead. */
-      process: ProcessResult | null;
-    }> {
+    ): Promise<{ logIds: string[]; record: AttendanceRecordDto | null; process: ProcessResult }> {
       const { employeeId, workDate, reason } = input;
       const logs = input.logs.map((l) => ({ ...toInstant(l.at), type: l.type }));
       const nextDay = addDays(workDate, 1);
@@ -158,9 +154,12 @@ export function createAttendanceService(
           );
         }
       }
-      let logIds: string[];
+      // An unchanged D+1 is a hash no-op.
+      const to = logs.some((l) => l.local.slice(0, 10) === nextDay) ? nextDay : workDate;
+      let out: { logIds: string[]; process: ProcessResult };
       try {
-        logIds = await sequelize.transaction(async (t) => {
+        out = await sequelize.transaction(async (t) => {
+          await repo.lockEmployees([employeeId], t);
           const employeeNo = await repo.employeeNo(employeeId, t);
           if (!employeeNo) throw notFound('Employee');
           // The work date and every day a log falls on (a next-day log may belong to D+1).
@@ -207,7 +206,11 @@ export function createAttendanceService(
             },
             { transaction: t },
           );
-          return inserted.map((l) => l.id);
+          const process = await processor.processRange(
+            { employeeIds: [employeeId], from: workDate, to },
+            t,
+          );
+          return { logIds: inserted.map((l) => l.id), process };
         });
       } catch (err) {
         if (dbCode(err) === '23505' && dbConstraint(err) === 'raw_attendance_logs_idem_uq') {
@@ -215,21 +218,7 @@ export function createAttendanceService(
         }
         throw err;
       }
-      // After the commit: recompute from the stored logs in this request (serialised with any
-      // running job by processRange's advisory lock). D+1 too when a log falls on it; an
-      // unchanged D+1 is a hash no-op. If that fails the logs are stored, so a job takes over.
-      const to = logs.some((l) => l.local.slice(0, 10) === nextDay) ? nextDay : workDate;
-      let process: ProcessResult | null = null;
-      try {
-        process = await processor.processRange({ employeeIds: [employeeId], from: workDate, to });
-      } catch (err) {
-        logger.error(
-          { err, employeeId, workDate },
-          'manual entry recompute failed; enqueued instead',
-        );
-        await enqueueProcessJobs([employeeId], workDate, to, 'attendance.manual_entry', actorId);
-      }
-      return { logIds, record: await repo.findRecord(employeeId, workDate), process };
+      return { ...out, record: await repo.findRecord(employeeId, workDate) };
     },
   };
 }

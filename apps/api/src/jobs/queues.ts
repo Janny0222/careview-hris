@@ -7,6 +7,7 @@ export const QUEUES = {
   employeeImport: 'employee-import',
   attendanceProcess: 'attendance-process',
   dtrImport: 'dtr-import',
+  attendancePeriodApprove: 'attendance-period-approve',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -52,6 +53,15 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
     policy: 'exclusive',
     retryLimit: 2,
     retryDelay: 30,
+    expireInSeconds: 3600,
+  },
+  // F16: its own queue, one queued and one active job per period (singletonKey = periodId). A
+  // job processes the whole period (at most 31 days) before its locked check; an hour is far
+  // above its expected run time.
+  [QUEUES.attendancePeriodApprove]: {
+    policy: 'stately',
+    retryLimit: 2,
+    retryDelay: 15,
     expireInSeconds: 3600,
   },
 };

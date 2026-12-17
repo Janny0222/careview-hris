@@ -30,6 +30,9 @@ export const ERROR_CODES = [
   'NO_ACTIVE_POLICY',
   'LOG_EXISTS',
   'DUPLICATE_FILE',
+  'RESOLUTION_EXISTS',
+  'LOG_ALREADY_VOIDED',
+  'RECORDS_CHANGING',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

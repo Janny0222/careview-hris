@@ -51,3 +51,32 @@ export type LogSource = (typeof LOG_SOURCES)[number];
 
 export const SCHEDULE_TARGET_TYPES = ['EMPLOYEE', 'DEPARTMENT', 'BRANCH'] as const;
 export type ScheduleTargetType = (typeof SCHEDULE_TARGET_TYPES)[number];
+
+/**
+ * What puts an attendance record in the discrepancy queue (Task 10). `PENDING_REVIEW` is the
+ * record status; the others are flags. One day can have several. Which resolutions clear which
+ * kind: {@link DISCREPANCY_CLEARED_BY}.
+ */
+export const DISCREPANCY_KINDS = [
+  'PENDING_REVIEW',
+  'OT_UNAPPROVED',
+  'NO_SCHEDULE',
+  'STRAY_LOG',
+] as const;
+export type DiscrepancyKind = (typeof DISCREPANCY_KINDS)[number];
+
+/**
+ * The resolution kinds that clear each discrepancy kind on their day (F22): `ACCEPT_AS_IS` clears
+ * every kind; `ACCEPT_UNAPPROVED_OT` clears only `OT_UNAPPROVED`; `MARK_ABSENT` and `EXCUSED`
+ * settle the day but leave unapproved OT in the queue.
+ */
+export const DISCREPANCY_CLEARED_BY: Record<DiscrepancyKind, readonly ResolutionKind[]> = {
+  PENDING_REVIEW: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
+  OT_UNAPPROVED: ['ACCEPT_AS_IS', 'ACCEPT_UNAPPROVED_OT'],
+  NO_SCHEDULE: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
+  STRAY_LOG: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
+};
+
+/** The counts key for unmatched logs (no employee) in a discrepancy range: a count only. */
+export const UNMATCHED_LOG_KIND = 'UNMATCHED_LOG';
+export type DiscrepancyCounts = Record<DiscrepancyKind | typeof UNMATCHED_LOG_KIND, number>;

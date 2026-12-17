@@ -76,7 +76,10 @@ export function createPeriodsService(
     );
   }
 
-  /** The dates in `[from, to]` inside an APPROVED period, as `YYYY-MM-DD`. */
+  /**
+   * The dates in `[from, to]` inside an APPROVED period, as `YYYY-MM-DD`. With `t` this is the
+   * locking form: FOR SHARE on the overlapping periods until `t` ends (see the repository).
+   */
   async function lockedDates(from: string, to: string, t?: Transaction): Promise<Set<string>> {
     if (to < from) return new Set();
     return new Set(await repo.lockedDates(from, to, t));
@@ -89,7 +92,11 @@ export function createPeriodsService(
 
     lockedDates,
 
-    /** Throws `409 PERIOD_LOCKED` when any of `dates` (`YYYY-MM-DD`) is in an approved period. */
+    /**
+     * Throws `409 PERIOD_LOCKED` when any of `dates` (`YYYY-MM-DD`) is in an approved period. Every
+     * attendance writer calls it with its write transaction `t` (the locking form), after taking
+     * its employee advisory locks, so a period approval cannot interleave with the write.
+     */
     async assertUnlocked(dates: string[], t?: Transaction): Promise<void> {
       if (dates.length === 0) return;
       const sorted = [...dates].sort();

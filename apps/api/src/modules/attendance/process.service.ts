@@ -238,6 +238,11 @@ export function createProcessService(
    * unscheduled with no logs) loses its unapproved record. One employee's malformed schedule is
    * reported in `errors` and never fails the batch. Queries per chunk are a fixed number,
    * whatever the chunk's size.
+   *
+   * Locked dates are read with the locking form (FOR SHARE on the overlapping payroll periods,
+   * after the advisory locks), so a period approval waits for a running chunk and a chunk that
+   * starts after it sees the period APPROVED. A caller passing `t` must already hold the
+   * employees' advisory locks (lock order: employee locks, then periods).
    */
   async function processRange(input: ProcessRangeInput, t?: Transaction): Promise<ProcessResult> {
     const { from, to } = input;
@@ -270,6 +275,41 @@ export function createProcessService(
     return result;
   }
 
+  /**
+   * How many days `processRange` would write or remove for `[from, to]` right now, computed in `t`
+   * and written nowhere. It takes no employee advisory locks: the period approval calls it while
+   * holding its period FOR UPDATE, when no writer of those dates can be running (each takes FOR
+   * SHARE first), to prove every record is current before approving.
+   */
+  async function pendingChanges(input: ProcessRangeInput, t: Transaction): Promise<number> {
+    const { from, to } = input;
+    if (to < from) return 0;
+    const locked = await periods.lockedDates(from, to, t);
+    const dates = dateRange(from, to).filter((d) => !locked.has(d));
+    if (dates.length === 0) return 0;
+    const ids = input.employeeIds
+      ? [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort()
+      : await repo.employeesForRange(from, to, t);
+    let pending = 0;
+    for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
+      const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
+      const data = await loadChunk(chunk, from, to, t);
+      const out = computeChunk(data, chunk, dates, true);
+      pending += out.days.length + removalsOf(data, out).length;
+    }
+    return pending;
+  }
+
+  /** Existing records of days that no longer qualify (a missing policy never removes one). */
+  function removalsOf(data: ChunkData, out: ChunkOutcome) {
+    const existingKeys = new Set(data.existing.map((r) => shiftKey(r.employeeId, r.workDate)));
+    return out.skipped
+      .filter(
+        (s) => s.reason !== 'NO_POLICY' && existingKeys.has(shiftKey(s.employeeId, s.workDate)),
+      )
+      .map(({ employeeId, workDate }) => ({ employeeId, workDate }));
+  }
+
   async function processChunk(
     ids: string[],
     from: string,
@@ -289,13 +329,7 @@ export function createProcessService(
     const out = computeChunk(data, ids, dates, true);
     result.errors.push(...out.errors);
     result.unchanged += out.unchanged;
-    const existingKeys = new Set(data.existing.map((r) => shiftKey(r.employeeId, r.workDate)));
-    const removals = out.skipped
-      .filter(
-        (s) => s.reason !== 'NO_POLICY' && existingKeys.has(shiftKey(s.employeeId, s.workDate)),
-      )
-      .map(({ employeeId, workDate }) => ({ employeeId, workDate }));
-    result.removed += await repo.deleteRecords(removals, t);
+    result.removed += await repo.deleteRecords(removalsOf(data, out), t);
     result.written += await repo.upsertRecords(
       out.days.map((d) => d.write),
       t,
@@ -570,7 +604,7 @@ export function createProcessService(
     return days;
   }
 
-  return { processRange, previewRange };
+  return { processRange, pendingChanges, previewRange };
 }
 
 function toWrite(

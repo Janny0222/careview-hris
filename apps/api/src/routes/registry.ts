@@ -34,6 +34,13 @@ import {
   attendanceRecordParamsSchema,
   listAttendanceRecordsQuerySchema,
   manualLogsSchema,
+  approveAttendanceSchema,
+  createLogVoidSchema,
+  createResolutionSchema,
+  listDiscrepanciesQuerySchema,
+  logVoidParamsSchema,
+  removalReasonSchema,
+  reopenAttendanceSchema,
   ownAttendanceQuerySchema,
   processAttendanceSchema,
   activatePayRuleSchema,
@@ -390,6 +397,31 @@ export const routeRegistry: readonly RouteSpec[] = [
         '409 PERIOD_LOCKED when the period attendance is APPROVED; 409 PERIOD_OVERLAP; 409 VERSION_CONFLICT when the version is stale.',
       params: idParam,
       body: updatePeriodSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/payroll-periods/:id/approve-attendance',
+    permission: 'attendance:period:approve',
+    docs: {
+      summary: 'Approve the period attendance (background job); its dates are then locked',
+      description:
+        'Answers 202 { jobId } (a job already queued for the period answers its id). 404 for an unknown period; 409 INVALID_STATE when already approved; 409 VERSION_CONFLICT on a stale version. The job (queue attendance-period-approve) processes the whole period, then in one transaction holding the period row lock re-checks the version and that every record is current, and requires zero open discrepancies and zero unmatched logs in the period (unless acceptUnmatched with a reason). Job result: { approved: true, period, recordsApproved, counts } (APPROVED, every record approved, audited as payroll_period.attendance_approved) or { approved: false, code: OPEN_DISCREPANCIES, counts } (or VERSION_CONFLICT / ALREADY_APPROVED); a blocked period stays OPEN. Afterwards every attendance write on its dates is 409 PERIOD_LOCKED.',
+      params: idParam,
+      body: approveAttendanceSchema,
+      status: 202,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/payroll-periods/:id/reopen-attendance',
+    permission: 'attendance:period:approve',
+    docs: {
+      summary: 'Reopen an approved period attendance (reason required)',
+      description:
+        'APPROVED -> OPEN; its records become unapproved and are re-processed in the background. Audited as payroll_period.attendance_reopened. 409 INVALID_STATE unless APPROVED; 404 for an unknown period.',
+      params: idParam,
+      body: reopenAttendanceSchema,
     },
   },
 
@@ -761,6 +793,67 @@ export const routeRegistry: readonly RouteSpec[] = [
         'Times without an offset are Asia/Manila; each must be on the work date or the next day. 409 PERIOD_LOCKED when the work date is locked; 409 LOG_EXISTS when the same time and type is already stored; 404 for an unknown or archived employee.',
       body: manualLogsSchema,
       status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/discrepancies',
+    permission: 'attendance:read:all',
+    docs: {
+      summary: 'The discrepancy queue of a period (periodId) or a date range (max 62 days)',
+      description:
+        'Days on unlocked dates whose record is PENDING_REVIEW or flagged OT_UNAPPROVED, NO_SCHEDULE or STRAY_LOG, unless the day resolution clears that kind (ACCEPT_AS_IS clears all; ACCEPT_UNAPPROVED_OT only OT_UNAPPROVED; MARK_ABSENT and EXCUSED all but OT_UNAPPROVED). Each row lists its kinds. Besides data and meta: range and counts per kind (ignoring the kind filter) plus UNMATCHED_LOG, the live logs without an employee dated in the range (a count only, never filtered by branch).',
+      query: listDiscrepanciesQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/resolutions',
+    permission: 'attendance:manage',
+    docs: {
+      summary:
+        'Resolve a day (ACCEPT_AS_IS, MARK_ABSENT, EXCUSED, ACCEPT_UNAPPROVED_OT), then recompute it',
+      description:
+        'One per employee and day: another is 409 RESOLUTION_EXISTS unless replace is true (audited with before and after). 404 when the day has no record; 409 PERIOD_LOCKED on a locked date. Writes an adjustment row and audits attendance.resolved. Answers 201 { resolution, record, process }.',
+      body: createResolutionSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/attendance/resolutions/:id',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Delete a day resolution (reason required), then recompute the day',
+      description:
+        '404 when unknown; 409 PERIOD_LOCKED on a locked date. Audited as attendance.resolution_deleted. Answers { record, process }.',
+      params: idParam,
+      body: removalReasonSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/log-voids',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Void a raw log (it stays stored), then recompute its day',
+      description:
+        'Its day is the work date of the record that used it (an overnight OUT counts on the day before), else its own date; 409 PERIOD_LOCKED when either is locked. 409 LOG_ALREADY_VOIDED; 409 INVALID_STATE for a log without an employee; 404 unknown log. The reason may not start with "superseded by batch " (reserved for imports, 400). Audited as attendance.log_voided. Answers 201 { void, workDate, record, process }.',
+      body: createLogVoidSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/v1/attendance/log-voids/:logId',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Remove a manual void (reason required): the log is live again',
+      description:
+        '404 when the log is unknown or not voided; 409 INVALID_STATE for a void an import wrote when it superseded the log; 409 PERIOD_LOCKED on a locked date. Audited as attendance.log_unvoided. Answers { workDate, record, process }.',
+      params: logVoidParamsSchema,
+      body: removalReasonSchema,
     },
   },
   {

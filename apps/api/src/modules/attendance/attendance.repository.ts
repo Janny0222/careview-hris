@@ -1,3 +1,4 @@
+import { DISCREPANCY_CLEARED_BY, DISCREPANCY_KINDS, type DiscrepancyKind } from '@careview/shared';
 import type { ListAttendanceRecordsQuery } from '@careview/validation';
 import { QueryTypes, type Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
@@ -101,6 +102,85 @@ const RECORD_SELECT = `r.id, r.employee_id AS "employeeId", e.employee_no AS "em
 
 const LOG_SELECT = `l.id, l.source, ${manilaLocal('l.logged_at')} AS at, l.log_type AS type,
   l.device_id AS "deviceId", (v.log_id IS NOT NULL) AS voided, l.reason`;
+
+export interface ResolutionRow extends AttendanceResolutionDto {
+  employeeId: string;
+  workDate: string;
+}
+const RESOLUTION_SELECT = `id, employee_id AS "employeeId", ${day('work_date')} AS "workDate",
+  kind, reason, resolved_by AS "resolvedBy", ${manilaIso('created_at')} AS "createdAt"`;
+
+export interface LogVoidState {
+  id: string;
+  employeeId: string | null;
+  at: string;
+  voided: boolean;
+  voidReason: string | null;
+}
+
+export interface LogVoidDto {
+  logId: string;
+  reason: string;
+  voidedBy: string;
+  createdAt: string;
+}
+const VOID_SELECT = `log_id AS "logId", reason, voided_by AS "voidedBy",
+  ${manilaIso('created_at')} AS "createdAt"`;
+
+/** A day in the discrepancy queue. */
+export interface DiscrepancyDto {
+  recordId: string;
+  employeeId: string;
+  employeeNo: string;
+  employeeName: string;
+  workDate: string;
+  status: string;
+  flags: string[];
+  kinds: DiscrepancyKind[];
+  payrollPeriodId: string | null;
+  resolution: { id: string; kind: AttendanceResolutionDto['kind'] } | null;
+}
+
+/** Flags that make a day PENDING_REVIEW when it has no resolution (the engine's review rule). */
+const REVIEW_FLAGS = ['INCOMPLETE', 'SEQUENCE_ERROR', 'NO_LOGS', 'STRAY_LOG', 'NO_SCHEDULE'];
+
+const literals = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
+
+/**
+ * Records in `[:from, :to]` on unlocked dates (an OPEN period or none) with `kinds`: the
+ * discrepancy kinds no resolution of the day clears (DISCREPANCY_CLEARED_BY). A resolution sets
+ * the status OK, so PENDING_REVIEW under a resolution that does not clear it (only
+ * ACCEPT_UNAPPROVED_OT) is read from the review flags. With `byBranch`, only employees in branch
+ * `:branchId` on the record's date (employment history).
+ */
+function discrepancySql(byBranch: boolean): string {
+  const notCleared = (kind: DiscrepancyKind) =>
+    `(res.kind IS NULL OR res.kind NOT IN (${literals(DISCREPANCY_CLEARED_BY[kind])}))`;
+  return `SELECT r.id, r.employee_id, r.work_date, r.status, r.flags, r.payroll_period_id,
+      res.id AS res_id, res.kind AS res_kind,
+      array_remove(ARRAY[
+        CASE WHEN ((res.kind IS NULL AND r.status = 'PENDING_REVIEW')
+            OR (res.kind IS NOT NULL AND r.flags && ARRAY[${literals(REVIEW_FLAGS)}]::text[]))
+          AND ${notCleared('PENDING_REVIEW')} THEN 'PENDING_REVIEW' END,
+        CASE WHEN 'OT_UNAPPROVED' = ANY(r.flags) AND ${notCleared('OT_UNAPPROVED')}
+          THEN 'OT_UNAPPROVED' END,
+        CASE WHEN 'NO_SCHEDULE' = ANY(r.flags) AND ${notCleared('NO_SCHEDULE')}
+          THEN 'NO_SCHEDULE' END,
+        CASE WHEN 'STRAY_LOG' = ANY(r.flags) AND ${notCleared('STRAY_LOG')} THEN 'STRAY_LOG' END
+      ], NULL) AS kinds
+    FROM daily_attendance_records r
+    LEFT JOIN attendance_day_resolutions res
+      ON res.employee_id = r.employee_id AND res.work_date = r.work_date
+    WHERE r.work_date BETWEEN CAST(:from AS date) AND CAST(:to AS date)
+      AND NOT ${LOCKED('r.work_date')}
+      ${
+        byBranch
+          ? `AND EXISTS (SELECT 1 FROM employment_history eh WHERE eh.employee_id = r.employee_id
+        AND eh.valid_from <= r.work_date AND (eh.valid_to IS NULL OR eh.valid_to >= r.work_date)
+        AND eh.branch_id = :branchId)`
+          : ''
+      }`;
+}
 
 /** First key of the attendance advisory locks (`'ATND'`), so they never collide with others. */
 export const ATTENDANCE_LOCK_NAMESPACE = 0x41544e44;
@@ -445,6 +525,203 @@ export const attendanceRepository = {
        GROUP BY r.employee_id ORDER BY r.employee_id`,
       { replacements: { ...replacements, from, to }, type: QueryTypes.SELECT },
     );
+  },
+
+  // ---- resolutions and voids -------------------------------------------------------------------
+
+  async recordExists(employeeId: string, workDate: string, t: Transaction): Promise<boolean> {
+    const rows = await sequelize.query(
+      `SELECT 1 FROM daily_attendance_records
+       WHERE employee_id = :employeeId AND work_date = CAST(:workDate AS date)`,
+      { replacements: { employeeId, workDate }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows.length > 0;
+  },
+
+  async resolutionById(id: string, t?: Transaction): Promise<ResolutionRow | null> {
+    const rows = await sequelize.query<ResolutionRow>(
+      `SELECT ${RESOLUTION_SELECT} FROM attendance_day_resolutions WHERE id = :id`,
+      { replacements: { id }, type: QueryTypes.SELECT, ...tx(t) },
+    );
+    return rows[0] ?? null;
+  },
+
+  async resolutionOn(
+    employeeId: string,
+    workDate: string,
+    t: Transaction,
+  ): Promise<ResolutionRow | null> {
+    const rows = await sequelize.query<ResolutionRow>(
+      `SELECT ${RESOLUTION_SELECT} FROM attendance_day_resolutions
+       WHERE employee_id = :employeeId AND work_date = CAST(:workDate AS date)`,
+      { replacements: { employeeId, workDate }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows[0] ?? null;
+  },
+
+  async insertResolution(
+    r: { employeeId: string; workDate: string; kind: string; reason: string; actorId: string },
+    t: Transaction,
+  ): Promise<ResolutionRow> {
+    const rows = await sequelize.query<ResolutionRow>(
+      `INSERT INTO attendance_day_resolutions (employee_id, work_date, kind, reason, resolved_by)
+       VALUES (:employeeId, :workDate, :kind, :reason, :actorId)
+       RETURNING ${RESOLUTION_SELECT}`,
+      { replacements: { ...r }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows[0]!;
+  },
+
+  /** True when the row was there to delete. */
+  async deleteResolution(id: string, t: Transaction): Promise<boolean> {
+    const rows = await sequelize.query(
+      'DELETE FROM attendance_day_resolutions WHERE id = :id RETURNING id',
+      { replacements: { id }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows.length > 0;
+  },
+
+  /** A raw log with its employee and its void, if any (`at` is Manila wall time). */
+  async logWithVoid(logId: string, t?: Transaction): Promise<LogVoidState | null> {
+    const rows = await sequelize.query<LogVoidState>(
+      `SELECT l.id, l.employee_id AS "employeeId", ${manilaLocal('l.logged_at')} AS at,
+         v.log_id IS NOT NULL AS voided, v.reason AS "voidReason"
+       FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
+       WHERE l.id = :logId`,
+      { replacements: { logId }, type: QueryTypes.SELECT, ...tx(t) },
+    );
+    return rows[0] ?? null;
+  },
+
+  /** Null when the log is already voided. */
+  async insertVoid(
+    logId: string,
+    reason: string,
+    actorId: string,
+    t: Transaction,
+  ): Promise<LogVoidDto | null> {
+    const rows = await sequelize.query<LogVoidDto>(
+      `INSERT INTO attendance_log_voids (log_id, reason, voided_by)
+       VALUES (:logId, :reason, :actorId) ON CONFLICT (log_id) DO NOTHING
+       RETURNING ${VOID_SELECT}`,
+      { replacements: { logId, reason, actorId }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows[0] ?? null;
+  },
+
+  /** The removed void, or null when the log had none. */
+  async deleteVoid(logId: string, t: Transaction): Promise<LogVoidDto | null> {
+    const rows = await sequelize.query<LogVoidDto>(
+      `DELETE FROM attendance_log_voids WHERE log_id = :logId RETURNING ${VOID_SELECT}`,
+      { replacements: { logId }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows[0] ?? null;
+  },
+
+  /**
+   * The work date of the employee's record in `[from, to]` that used or ignored the log (its
+   * `computed_from`), or null when no record refers to it.
+   */
+  async workDateOfLog(
+    employeeId: string,
+    logId: string,
+    from: string,
+    to: string,
+    t: Transaction,
+  ): Promise<string | null> {
+    const rows = await sequelize.query<{ workDate: string }>(
+      `SELECT ${day('work_date')} AS "workDate" FROM daily_attendance_records
+       WHERE employee_id = :employeeId
+         AND work_date BETWEEN CAST(:from AS date) AND CAST(:to AS date)
+         AND (computed_from->'logIds' @> jsonb_build_array(CAST(:logId AS text))
+           OR computed_from->'ignored' @> jsonb_build_array(
+             jsonb_build_object('logId', CAST(:logId AS text))))
+       ORDER BY work_date LIMIT 1`,
+      { replacements: { employeeId, logId, from, to }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows[0]?.workDate ?? null;
+  },
+
+  // ---- discrepancies and approval ----------------------------------------------------------------
+
+  /** One page of discrepancy days in `[from, to]` (oldest first), and how many there are. */
+  async discrepancies(q: {
+    from: string;
+    to: string;
+    kind?: DiscrepancyKind;
+    branchId?: string;
+    page: number;
+    pageSize: number;
+  }): Promise<{ rows: DiscrepancyDto[]; total: number }> {
+    const replacements = {
+      ...q,
+      kind: q.kind ?? null,
+      offset: (q.page - 1) * q.pageSize,
+      limit: q.pageSize,
+    };
+    const filter = `cardinality(d.kinds) > 0 ${q.kind ? 'AND CAST(:kind AS text) = ANY(d.kinds)' : ''}`;
+    const base = discrepancySql(q.branchId !== undefined);
+    const [{ total }] = (await sequelize.query<{ total: string }>(
+      `SELECT count(*) AS total FROM (${base}) d WHERE ${filter}`,
+      { replacements, type: QueryTypes.SELECT },
+    )) as [{ total: string }];
+    const rows = await sequelize.query<DiscrepancyDto>(
+      `SELECT d.id AS "recordId", d.employee_id AS "employeeId", e.employee_no AS "employeeNo",
+         e.last_name || ', ' || e.first_name AS "employeeName", ${day('d.work_date')} AS "workDate",
+         d.status, d.flags, d.kinds, d.payroll_period_id AS "payrollPeriodId",
+         CASE WHEN d.res_id IS NULL THEN NULL
+           ELSE jsonb_build_object('id', d.res_id, 'kind', d.res_kind) END AS resolution
+       FROM (${base}) d JOIN employees e ON e.id = d.employee_id
+       WHERE ${filter}
+       ORDER BY d.work_date, e.employee_no LIMIT :limit OFFSET :offset`,
+      { replacements, type: QueryTypes.SELECT },
+    );
+    return { rows, total: Number(total) };
+  },
+
+  /** Discrepancy days per kind in `[from, to]` (a day may count under several kinds). */
+  async discrepancyCounts(
+    q: { from: string; to: string; branchId?: string },
+    t?: Transaction,
+  ): Promise<Record<DiscrepancyKind, number>> {
+    const rows = await sequelize.query<Record<DiscrepancyKind, number>>(
+      `SELECT ${DISCREPANCY_KINDS.map(
+        (k) => `count(*) FILTER (WHERE '${k}' = ANY(d.kinds))::int AS "${k}"`,
+      ).join(', ')}
+       FROM (${discrepancySql(q.branchId !== undefined)}) d`,
+      { replacements: { ...q }, type: QueryTypes.SELECT, ...tx(t) },
+    );
+    return rows[0]!;
+  },
+
+  /** Live (not voided) logs without an employee whose Manila date is in `[from, to]`. */
+  async unmatchedLogCount(from: string, to: string, t?: Transaction): Promise<number> {
+    const rows = await sequelize.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM raw_attendance_logs l
+       WHERE l.employee_id IS NULL
+         AND l.logged_at >= CAST(:from AS date)::timestamp AT TIME ZONE 'Asia/Manila'
+         AND l.logged_at < (CAST(:to AS date) + 1)::timestamp AT TIME ZONE 'Asia/Manila'
+         AND NOT EXISTS (SELECT 1 FROM attendance_log_voids v WHERE v.log_id = l.id)`,
+      { replacements: { from, to }, type: QueryTypes.SELECT, ...tx(t) },
+    );
+    return rows[0]!.n;
+  },
+
+  /** Marks every record dated in `[from, to]` approved (or not); returns how many. */
+  async setRecordsApproved(
+    from: string,
+    to: string,
+    approved: boolean,
+    t: Transaction,
+  ): Promise<number> {
+    const rows = await sequelize.query(
+      `UPDATE daily_attendance_records SET approved = :approved
+       WHERE work_date BETWEEN CAST(:from AS date) AND CAST(:to AS date)
+         AND approved IS DISTINCT FROM :approved
+       RETURNING id`,
+      { replacements: { from, to, approved }, type: QueryTypes.SELECT, transaction: t },
+    );
+    return rows.length;
   },
 };
 export type AttendanceRepository = typeof attendanceRepository;

@@ -425,8 +425,8 @@ describe('processRange rules', () => {
     spy.mockClear();
     await run(ids, D, '2026-12-03');
     const large = spy.mock.calls.length;
-    // START, advisory lock, 15 reads (locked dates twice), one upsert, COMMIT.
-    expect(small).toBeLessThanOrEqual(18);
+    // START, advisory lock, periods FOR SHARE, 15 reads (locked dates twice), one upsert, COMMIT.
+    expect(small).toBeLessThanOrEqual(19);
     expect(large).toBe(small);
     expect((await records()).length).toBe(120);
   });

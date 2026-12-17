@@ -43,6 +43,8 @@ export const AUDIT_ACTIONS = [
   'mapping_profile.deleted',
   'payroll_period.created',
   'payroll_period.updated',
+  'payroll_period.attendance_approved',
+  'payroll_period.attendance_reopened',
   'schedule.created',
   'schedule.updated',
   'schedule.archived',
@@ -64,6 +66,12 @@ export const AUDIT_ACTIONS = [
   'holiday_pay_rule.closed',
   'holiday_pay_rule.retired',
   'attendance.manual_entry',
+  /** A day resolution created, or replaced (`before` holds the replaced one). */
+  'attendance.resolved',
+  'attendance.resolution_deleted',
+  'attendance.log_voided',
+  /** A manual void removed: the log is live again. */
+  'attendance.log_unvoided',
   'dtr.uploaded',
   'dtr.mapped',
   'dtr.validated',

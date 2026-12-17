@@ -1,5 +1,6 @@
 import type { PgBoss } from 'pg-boss';
 import { QUEUES } from '../queues.ts';
+import { createAttendancePeriodApproveHandler } from './attendance-period-approve.ts';
 import { createAttendanceProcessHandler } from './attendance-process.ts';
 import { createDtrImportHandler } from './dtr-import.ts';
 import { createEmployeeImportHandler } from './employee-import.ts';
@@ -28,5 +29,10 @@ export async function registerHandlers(boss: PgBoss): Promise<void> {
     QUEUES.dtrImport,
     { includeMetadata: true, perJobResults: true },
     createDtrImportHandler(),
+  );
+  await boss.work(
+    QUEUES.attendancePeriodApprove,
+    { includeMetadata: true, perJobResults: true },
+    createAttendancePeriodApproveHandler(),
   );
 }
