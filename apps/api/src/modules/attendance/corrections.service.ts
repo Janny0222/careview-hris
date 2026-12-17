@@ -222,6 +222,9 @@ export function createCorrectionsService(
       const { workDate } = input;
       if (workDate > todayInManila()) invalidDate('A correction cannot be filed for a future date');
       const logs = parseLogs(workDate, input.logs);
+      if (new Set(logs.map((l) => `${l.local}|${l.type}`)).size !== logs.length) {
+        throw invalid('logs', 'The same time and type is listed more than once');
+      }
       if (logs.some((l) => Date.parse(l.instant) > Date.now())) {
         throw invalid('logs', 'A log time cannot be in the future');
       }
@@ -397,8 +400,11 @@ export function createCorrectionsService(
      * the period check on the work date and every log date (`409 PERIOD_LOCKED`), then one
      * CORRECTION log per requested time (pointing at the request; nothing is voided), one
      * adjustment row each, the status change and its audit row, and the recompute of the day
-     * (and D+1 when a log falls on it) through `processRange`. A requested time already stored
-     * as a manual or correction log is `409 LOG_EXISTS` (F27).
+     * (and D+1 when a log falls on it) through `processRange`. A requested time that already
+     * exists as a live log of the employee (any source) is skipped, with a `log_already_stored`
+     * adjustment row and a `skipped` entry in the audit row, so restating the whole day works.
+     * A time held by a voided (or unlinked) log would hit the idempotency key: `409 LOG_EXISTS`
+     * (F27); the void is never undone.
      */
     async approve(
       id: string,
@@ -429,7 +435,42 @@ export function createCorrectionsService(
           if (!employeeNo) throw notFound('Employee');
           await periods.assertUnlocked([workDate, ...logs.map((l) => l.local.slice(0, 10))], t);
           const inserted: { logId: string; at: string; type: 'IN' | 'OUT' }[] = [];
+          const skipped: { logId: string; at: string; type: 'IN' | 'OUT'; source: string }[] = [];
           for (const l of logs) {
+            const stored = await repo.storedAt(
+              { employeeId, employeeNo, loggedAt: l.instant, logType: l.type },
+              t,
+            );
+            const live = stored.find((s) => s.own && !s.voided);
+            if (live) {
+              // The time already exists as a live log: restating it changes nothing.
+              const already = { logId: live.id, at: l.local, type: l.type, source: live.source };
+              skipped.push(already);
+              await attendance.insertAdjustment(
+                {
+                  employeeId,
+                  workDate,
+                  field: 'log_already_stored',
+                  oldValue: null,
+                  newValue: already,
+                  reason,
+                  source: 'CORRECTION_REQUEST',
+                  refId: id,
+                  actorId,
+                },
+                t,
+              );
+              continue;
+            }
+            if (stored.some((s) => s.holdsKey)) {
+              // A voided (or unlinked) log holds the key; a human void is never undone.
+              throw new AppError(
+                409,
+                'LOG_EXISTS',
+                `The requested ${l.type} at ${l.local} is already stored as a voided or unlinked log and cannot be added again; reject the request or ask for a different time`,
+                { at: l.local, type: l.type },
+              );
+            }
             const row = await repo.insertCorrectionLog(
               {
                 employeeId,
@@ -472,6 +513,7 @@ export function createCorrectionsService(
                 employeeId,
                 workDate,
                 logs: inserted,
+                skipped,
                 note,
               },
             },

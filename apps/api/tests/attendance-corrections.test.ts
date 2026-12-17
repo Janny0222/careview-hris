@@ -486,6 +486,106 @@ describe('IDOR and self-approval', () => {
   });
 });
 
+describe('restated and duplicate times (fix round 1)', () => {
+  const fullDay = (extra: { at: string; type: string }[] = []) => ({
+    workDate: D,
+    logs: [{ at: `${D}T08:00`, type: 'IN' }, ...extra, { at: `${D}T17:00`, type: 'OUT' }],
+    reason: 'Restating my whole day with the lunch break',
+  });
+
+  it('a request restating stored live logs is approved and inserts only the new times', async () => {
+    const first = await filed(userA);
+    expect((await call(app, hr, 'POST', `${HR}/${first.id}/approve`, { version: 1 })).status).toBe(
+      200,
+    );
+
+    // 08:00 IN is the imported log, 17:00 OUT the first correction's log: both live.
+    const second = await filed(
+      userA,
+      fullDay([
+        { at: `${D}T12:00`, type: 'OUT' },
+        { at: `${D}T13:00`, type: 'IN' },
+      ]),
+    );
+    const approved = await call(app, hr, 'POST', `${HR}/${second.id}/approve`, { version: 1 });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(approved.body.request).toMatchObject({ status: 'APPROVED' });
+
+    const logs = await correctionLogs();
+    expect(logs.map((l) => [l.correction_request_id, l.log_type])).toEqual([
+      [second.id, 'OUT'],
+      [second.id, 'IN'],
+      [first.id, 'OUT'],
+    ]);
+    const adjustments = await q<{ field: string; new_value: { at: string; type: string } }>(
+      `SELECT field, new_value FROM attendance_adjustments
+       WHERE ref_id = :id ORDER BY new_value->>'at'`,
+      { id: second.id },
+    );
+    expect(adjustments.map((a) => [a.field, a.new_value.at, a.new_value.type])).toEqual([
+      ['log_already_stored', `${D}T08:00:00`, 'IN'],
+      ['log', `${D}T12:00:00`, 'OUT'],
+      ['log', `${D}T13:00:00`, 'IN'],
+      ['log_already_stored', `${D}T17:00:00`, 'OUT'],
+    ]);
+    const [audit] = await q<{
+      after: {
+        logs: unknown[];
+        skipped: { at: string; type: string; logId: string; source: string }[];
+      };
+    }>(
+      `SELECT after FROM audit.audit_logs
+       WHERE action = 'attendance.correction_approved' AND resource_id = :id`,
+      { id: second.id },
+    );
+    expect(audit!.after.logs).toHaveLength(2);
+    expect(audit!.after.skipped.map((x) => [x.at, x.type, x.source])).toEqual([
+      [`${D}T08:00:00`, 'IN', 'IMPORT'],
+      [`${D}T17:00:00`, 'OUT', 'CORRECTION'],
+    ]);
+    expect(await recordOn(empA, D)).toMatchObject({ status: 'OK' });
+  });
+
+  it('a requested time matching a voided stored log is 409 LOG_EXISTS (the void is never undone)', async () => {
+    const first = await filed(userA);
+    expect((await call(app, hr, 'POST', `${HR}/${first.id}/approve`, { version: 1 })).status).toBe(
+      200,
+    );
+    const [log] = await correctionLogs();
+    const voided = await call(app, hr, 'POST', '/api/v1/attendance/log-voids', {
+      logId: log!.id,
+      reason: 'The guard logbook shows no exit at that time',
+    });
+    expect(voided.status, JSON.stringify(voided.body)).toBe(201);
+
+    const second = await filed(userA);
+    const res = await call(app, hr, 'POST', `${HR}/${second.id}/approve`, { version: 1 });
+    expectError(res, 409, 'LOG_EXISTS');
+    expect(res.body.error.message).toMatch(/voided/);
+    expect((await call(app, hr, 'GET', `${HR}/${second.id}`)).body.request.status).toBe('PENDING');
+    expect(await correctionLogs()).toHaveLength(1);
+    expect(
+      await q('SELECT 1 FROM attendance_log_voids WHERE log_id = :id', { id: log!.id }),
+    ).toHaveLength(1);
+  });
+
+  it('duplicate times inside one request are 400 at filing', async () => {
+    expectError(
+      await call(app, userA, 'POST', ME, {
+        workDate: D,
+        logs: [
+          { at: `${D}T17:00`, type: 'OUT' },
+          { at: `${D}T17:00:00`, type: 'OUT' },
+        ],
+        reason: REASON,
+      }),
+      400,
+      'VALIDATION_FAILED',
+    );
+    expect(await q('SELECT id FROM attendance_correction_requests')).toHaveLength(0);
+  });
+});
+
 describe('period lock', () => {
   it('approving a request whose date was locked after filing is 409 PERIOD_LOCKED', async () => {
     const req = await filed(userA);

@@ -8307,7 +8307,7 @@
     "/api/v1/attendance/corrections/{id}/approve": {
       "post": {
         "summary": "Approve a pending correction: add its CORRECTION logs, then recompute the day",
-        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; 409 LOG_EXISTS when a requested time is already stored as a manual or correction log. Answers { request, record, process }.",
+        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; A requested time that already exists as a live log of the employee is skipped (adjustment field log_already_stored, audit after.skipped); 409 LOG_EXISTS when a requested time is held by a voided or unlinked log (the void is never undone). Answers { request, record, process }.",
         "tags": [
           "attendance"
         ],
@@ -8610,7 +8610,7 @@
     "/api/v1/me/attendance/corrections": {
       "post": {
         "summary": "File a correction request for one own work date (optional proof file)",
-        "description": "JSON, or multipart/form-data with the fields below (logs as JSON text) and an optional proof file part (PDF, PNG or JPEG whose content matches the extension, at most 5 MB: 422 FILE_REJECTED, 413 PAYLOAD_TOO_LARGE). The date must be today or earlier and have an own record or be a scheduled workday (400 otherwise); each log is on the work date or the next day and not in the future. 409 PERIOD_LOCKED on a locked date; 409 CORRECTION_EXISTS while another request for that date is PENDING; 404 when the account is not linked to an employee. Fields naming an employee are ignored. Answers 201 { request }.",
+        "description": "JSON, or multipart/form-data with the fields below (logs as JSON text) and an optional proof file part (PDF, PNG or JPEG whose content matches the extension, at most 5 MB: 422 FILE_REJECTED, 413 PAYLOAD_TOO_LARGE). The date must be today or earlier and have an own record or be a scheduled workday (400 otherwise); each log is on the work date or the next day, not in the future, and listed once (the same time and type twice is 400). 409 PERIOD_LOCKED on a locked date; 409 CORRECTION_EXISTS while another request for that date is PENDING; 404 when the account is not linked to an employee. Fields naming an employee are ignored. Answers 201 { request }.",
         "tags": [
           "me"
         ],

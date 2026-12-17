@@ -187,6 +187,28 @@ export const correctionsRepository = {
     );
   },
 
+  /**
+   * Stored logs at exactly this instant and type that matter to an approval: the employee's own
+   * logs (any source), and any log holding the idempotency key a CORRECTION insert would take
+   * (same employee number, no device). Live rows come first.
+   */
+  storedAt(
+    q: { employeeId: string; employeeNo: string; loggedAt: string; logType: 'IN' | 'OUT' },
+    t: Transaction,
+  ): Promise<{ id: string; source: string; voided: boolean; own: boolean; holdsKey: boolean }[]> {
+    return sequelize.query(
+      `SELECT l.id, l.source, (v.log_id IS NOT NULL) AS voided,
+         (l.employee_id IS NOT DISTINCT FROM CAST(:employeeId AS uuid)) AS own,
+         (l.employee_no_raw = :employeeNo AND l.device_id IS NULL) AS "holdsKey"
+       FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
+       WHERE l.logged_at = CAST(:loggedAt AS timestamptz) AND l.log_type = :logType
+         AND (l.employee_id = :employeeId
+           OR (l.employee_no_raw = :employeeNo AND l.device_id IS NULL))
+       ORDER BY (v.log_id IS NULL) DESC, l.id`,
+      { replacements: { ...q }, type: QueryTypes.SELECT, transaction: t },
+    );
+  },
+
   /** A CORRECTION log for an approved request (no device; points back at the request). */
   async insertCorrectionLog(
     log: {
