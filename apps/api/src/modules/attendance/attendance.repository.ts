@@ -17,7 +17,7 @@ const day = (col: string) => `to_char(${col}, 'YYYY-MM-DD')`;
 export const manilaLocal = (col: string) =>
   `to_char(${col} AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD"T"HH24:MI:SS')`;
 /** A timestamptz as an ISO instant with the fixed +08:00 offset. */
-const manilaIso = (col: string) =>
+export const manilaIso = (col: string) =>
   `to_char(${col} AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD"T"HH24:MI:SS"+08:00"')`;
 
 /** F24: the employment statuses that get daily records. */

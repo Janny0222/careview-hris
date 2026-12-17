@@ -72,6 +72,14 @@ export const AUDIT_ACTIONS = [
   'attendance.log_voided',
   /** A manual void removed: the log is live again. */
   'attendance.log_unvoided',
+  /** Task 11: an employee filed a correction request (with or without a proof file). */
+  'attendance.correction_requested',
+  'attendance.correction_cancelled',
+  /** The reviewer approved it: CORRECTION logs were added and the day recomputed. */
+  'attendance.correction_approved',
+  'attendance.correction_rejected',
+  /** A correction proof was downloaded (by the employee or a reviewer). */
+  'attendance.correction_proof_downloaded',
   'dtr.uploaded',
   'dtr.mapped',
   'dtr.validated',

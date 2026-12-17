@@ -35,6 +35,11 @@ import {
   listAttendanceRecordsQuerySchema,
   manualLogsSchema,
   approveAttendanceSchema,
+  approveCorrectionSchema,
+  createCorrectionSchema,
+  listCorrectionsQuerySchema,
+  ownCorrectionsQuerySchema,
+  rejectCorrectionSchema,
   createLogVoidSchema,
   createResolutionSchema,
   listDiscrepanciesQuerySchema,
@@ -879,6 +884,62 @@ export const routeRegistry: readonly RouteSpec[] = [
       body: relinkLogsSchema,
     },
   },
+  // Correction requests (Task 11): the review inbox. Deciding never voids a log; the reviewer
+  // voids logs separately. A reviewer cannot decide a request of their own employee record.
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/corrections',
+    permission: 'attendance:correction:approve',
+    docs: {
+      summary: 'Correction requests, newest first (filter by status)',
+      query: listCorrectionsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/corrections/:id',
+    permission: 'attendance:correction:approve',
+    docs: {
+      summary: 'One correction request with the live record of its day ({ request, record })',
+      params: idParam,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/attendance/corrections/:id/proof',
+    permission: 'attendance:correction:approve',
+    docs: {
+      summary: 'Download the proof file of a correction request',
+      description:
+        'Streams the file as an attachment (no-store, nosniff). 404 when the request has no proof; 409 FILE_NOT_AVAILABLE unless the scan marked it CLEAN. Audited as attendance.correction_proof_downloaded.',
+      params: idParam,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/corrections/:id/approve',
+    permission: 'attendance:correction:approve',
+    docs: {
+      summary: 'Approve a pending correction: add its CORRECTION logs, then recompute the day',
+      description:
+        "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; 409 LOG_EXISTS when a requested time is already stored as a manual or correction log. Answers { request, record, process }.",
+      params: idParam,
+      body: approveCorrectionSchema,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/corrections/:id/reject',
+    permission: 'attendance:correction:approve',
+    docs: {
+      summary: 'Reject a pending correction (the note is shown to the employee)',
+      description:
+        '409 SAME_AUTHOR, INVALID_STATE and VERSION_CONFLICT as for approve. Audited as attendance.correction_rejected. Answers { request }.',
+      params: idParam,
+      body: rejectCorrectionSchema,
+    },
+  },
   {
     method: 'GET',
     path: '/api/v1/me/attendance',
@@ -888,6 +949,54 @@ export const routeRegistry: readonly RouteSpec[] = [
       description: '404 when the account is not linked to an employee.',
       query: ownAttendanceQuerySchema,
       response: listEnvelope,
+    },
+  },
+  // The employee's own correction requests. A request :id is always looked up with
+  // employee_id = the session's employee: another employee's request is 404, never 403.
+  {
+    method: 'POST',
+    path: '/api/v1/me/attendance/corrections',
+    permission: 'self:attendance',
+    docs: {
+      summary: 'File a correction request for one own work date (optional proof file)',
+      description:
+        'JSON, or multipart/form-data with the fields below (logs as JSON text) and an optional proof file part (PDF, PNG or JPEG whose content matches the extension, at most 5 MB: 422 FILE_REJECTED, 413 PAYLOAD_TOO_LARGE). The date must be today or earlier and have an own record or be a scheduled workday (400 otherwise); each log is on the work date or the next day and not in the future. 409 PERIOD_LOCKED on a locked date; 409 CORRECTION_EXISTS while another request for that date is PENDING; 404 when the account is not linked to an employee. Fields naming an employee are ignored. Answers 201 { request }.',
+      body: createCorrectionSchema,
+      status: 201,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/attendance/corrections',
+    permission: 'self:attendance',
+    docs: {
+      summary: "The signed-in employee's own correction requests, newest first",
+      description:
+        'Each shows its status and the reviewer note. 404 when the account is not linked to an employee.',
+      query: ownCorrectionsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/me/attendance/corrections/:id/cancel',
+    permission: 'self:attendance',
+    docs: {
+      summary: 'Cancel an own pending correction request',
+      description:
+        "404 unless the request is the caller's own; 409 INVALID_STATE once it is decided or cancelled. Audited as attendance.correction_cancelled. Answers { request }.",
+      params: idParam,
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/me/attendance/corrections/:id/proof',
+    permission: 'self:attendance',
+    docs: {
+      summary: 'Download the proof file of an own correction request',
+      description:
+        "404 unless the request is the caller's own and has a proof; 409 FILE_NOT_AVAILABLE unless the scan marked it CLEAN. Audited as attendance.correction_proof_downloaded.",
+      params: idParam,
     },
   },
 
@@ -1081,6 +1190,8 @@ export const routeRegistry: readonly RouteSpec[] = [
   },
 
   // The signed-in user's own records: the employee comes from users.employee_id, never a param.
+  // An :id or :docId names one of the employee's own rows and is always looked up together with
+  // that employee, so another employee's row is 404.
   {
     method: 'GET',
     path: '/api/v1/me/profile',

@@ -53,11 +53,12 @@ export function insertEmployee(fx: OrgFixture, employeeNo: string): Promise<stri
  */
 export async function clearEmployees(): Promise<void> {
   await testSequelize.query('UPDATE users SET employee_id = NULL WHERE employee_id IS NOT NULL');
-  // F23: attendance rows first (TRUNCATE: raw logs reject row-level DELETE by design).
+  // F23: attendance rows first (TRUNCATE: raw logs reject row-level DELETE by design), with the
+  // correction requests their logs reference.
   await testSequelize.query(
     `TRUNCATE attendance_adjustments, daily_attendance_records, attendance_day_resolutions,
-       attendance_log_voids, attendance_declared_breaks, raw_attendance_logs, schedule_overrides
-       RESTART IDENTITY`,
+       attendance_log_voids, attendance_declared_breaks, raw_attendance_logs, schedule_overrides,
+       attendance_correction_requests RESTART IDENTITY`,
   );
   await testSequelize.query("DELETE FROM schedule_assignments WHERE target_type = 'EMPLOYEE'");
   await testSequelize.query(

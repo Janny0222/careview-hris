@@ -49,6 +49,10 @@ export type ShiftType = (typeof SHIFT_TYPES)[number];
 export const LOG_SOURCES = ['IMPORT', 'MANUAL', 'CORRECTION'] as const;
 export type LogSource = (typeof LOG_SOURCES)[number];
 
+/** Attendance correction requests (Task 11). Only one PENDING request per employee and day. */
+export const CORRECTION_STATUSES = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
+export type CorrectionStatus = (typeof CORRECTION_STATUSES)[number];
+
 export const SCHEDULE_TARGET_TYPES = ['EMPLOYEE', 'DEPARTMENT', 'BRANCH'] as const;
 export type ScheduleTargetType = (typeof SCHEDULE_TARGET_TYPES)[number];
 

@@ -1,5 +1,10 @@
 import {
+  approveCorrectionSchema,
   attendanceRecordParamsSchema,
+  createCorrectionSchema,
+  listCorrectionsQuerySchema,
+  ownCorrectionsQuerySchema,
+  rejectCorrectionSchema,
   createLogVoidSchema,
   createResolutionSchema,
   listDiscrepanciesQuerySchema,
@@ -16,7 +21,9 @@ import { getAuditContext } from '../../middleware/audit-context.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { parseOrThrow } from '../../utils/validate.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
+import { sendDownload } from '../documents/documents.controller.ts';
 import type { AttendanceService } from './attendance.service.ts';
+import type { CorrectionsService } from './corrections.service.ts';
 import type { DiscrepanciesService } from './discrepancies.service.ts';
 import type { ResolutionsService } from './resolutions.service.ts';
 
@@ -82,4 +89,46 @@ export function discrepancyQueueController(queue: {
     res.json(await queue.resolutions.unvoidLog(logId, reason, actorId(req), meta(req)));
   };
   return { listDiscrepancies, createResolution, deleteResolution, createLogVoid, deleteLogVoid };
+}
+
+/** Correction requests: the employee's own (`/me`) and the reviewer's. */
+export function correctionsController(service: CorrectionsService) {
+  const idOf = (req: Request) => parseOrThrow(uuidSchema, req.params.id);
+
+  const create: RequestHandler = async (req, res) => {
+    const input = parseOrThrow(createCorrectionSchema, { ...(req.body as object) });
+    const proof = req.file
+      ? { buffer: req.file.buffer, originalName: req.file.originalname }
+      : undefined;
+    res.status(201).json({ request: await service.create(actorId(req), input, proof, meta(req)) });
+  };
+  const listOwn: RequestHandler = async (req, res) => {
+    const query = parseOrThrow(ownCorrectionsQuerySchema, req.query);
+    res.json(await service.listOwn(actorId(req), query));
+  };
+  const cancel: RequestHandler = async (req, res) => {
+    res.json({ request: await service.cancel(actorId(req), idOf(req), meta(req)) });
+  };
+  const ownProof: RequestHandler = async (req, res) => {
+    await sendDownload(res, await service.ownProof(actorId(req), idOf(req), meta(req)));
+  };
+  const list: RequestHandler = async (req, res) => {
+    const query = parseOrThrow(listCorrectionsQuerySchema, req.query);
+    res.json(await service.list(query));
+  };
+  const detail: RequestHandler = async (req, res) => {
+    res.json(await service.detail(idOf(req)));
+  };
+  const proof: RequestHandler = async (req, res) => {
+    await sendDownload(res, await service.proof(idOf(req), actorId(req), meta(req)));
+  };
+  const approve: RequestHandler = async (req, res) => {
+    const input = parseOrThrow(approveCorrectionSchema, req.body);
+    res.json(await service.approve(idOf(req), input, actorId(req), meta(req)));
+  };
+  const reject: RequestHandler = async (req, res) => {
+    const input = parseOrThrow(rejectCorrectionSchema, req.body);
+    res.json(await service.reject(idOf(req), input, actorId(req), meta(req)));
+  };
+  return { create, listOwn, cancel, ownProof, list, detail, proof, approve, reject };
 }

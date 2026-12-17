@@ -40,3 +40,10 @@ export {
   type PeriodApprovalResult,
   type PeriodApprovalService,
 } from './period-approval.service.ts';
+export {
+  correctionsService,
+  createCorrectionsService,
+  toCorrectionDto,
+  type CorrectionsService,
+} from './corrections.service.ts';
+export type { CorrectionDto } from './corrections.repository.ts';

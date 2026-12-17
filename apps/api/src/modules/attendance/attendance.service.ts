@@ -24,7 +24,7 @@ import { addDays } from '../schedules/resolve-shift.ts';
 const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`);
 
 /** A manual log time as an instant: wall times without an offset are Asia/Manila. */
-function toInstant(at: string): { instant: string; local: string } {
+export function toInstant(at: string): { instant: string; local: string } {
   const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(at);
   const local = hasOffset ? instantToManila(at) : at.replace(/\.\d+$/, '');
   const full = local.length === 16 ? `${local}:00` : local.slice(0, 19);
