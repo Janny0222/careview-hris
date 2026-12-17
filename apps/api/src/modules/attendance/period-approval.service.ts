@@ -1,5 +1,6 @@
 import { UNMATCHED_LOG_KIND, type DiscrepancyCounts } from '@careview/shared';
 import type { ApproveAttendanceInput, ReopenAttendanceInput } from '@careview/validation';
+import type { ProcessResult } from './attendance.models.ts';
 import { sequelize } from '../../db/sequelize.ts';
 import { enqueue } from '../../jobs/progress.ts';
 import { QUEUES } from '../../jobs/queues.ts';
@@ -31,6 +32,7 @@ export interface PeriodApprovalJob {
 export type PeriodApprovalResult =
   | { approved: true; period: PeriodDto; recordsApproved: number; counts: DiscrepancyCounts }
   | { approved: false; code: 'OPEN_DISCREPANCIES'; counts: DiscrepancyCounts }
+  | { approved: false; code: 'PROCESSING_ERRORS'; errors: ProcessResult['errors'] }
   | { approved: false; code: 'VERSION_CONFLICT' | 'ALREADY_APPROVED' | 'NOT_FOUND' };
 
 /**
@@ -49,7 +51,8 @@ const notFound = () => new AppError(404, 'NOT_FOUND', 'Payroll period not found'
  * 2. one transaction: the period FOR UPDATE (it waits for every writer holding FOR SHARE on it;
  *    a writer arriving later waits for it, then sees APPROVED and answers 409 PERIOD_LOCKED),
  *    re-check of the version, proof that no record would change (`pendingChanges`; else step 1
- *    runs again), the open discrepancies and the unmatched logs, then APPROVED, every record
+ *    runs again) and that no day lacks a record for want of an attendance policy
+ *    (`PROCESSING_ERRORS`), the open discrepancies and the unmatched logs, then APPROVED, every record
  *    `approved = true` and the audit entry.
  * Step 2 takes no employee advisory locks, so it cannot form a lock cycle with a writer (which
  * takes those first, then FOR SHARE).
@@ -80,7 +83,12 @@ export function createPeriodApprovalService(
       if (before.attendanceStatus === 'APPROVED')
         return { approved: false, code: 'ALREADY_APPROVED' };
       if (before.version !== job.version) return { approved: false, code: 'VERSION_CONFLICT' };
-      if ((await processor.pendingChanges(range, t)) > 0) return 'STALE';
+      const pending = await processor.pendingChanges(range, t);
+      if (pending.changes > 0) return 'STALE';
+      // A day processing cannot settle gets no record at all (no attendance policy in force), so
+      // it is in no discrepancy count: approving would lock a period with missing records.
+      const errors = pending.errors.filter((e) => e.code === 'NO_ACTIVE_POLICY');
+      if (errors.length > 0) return { approved: false, code: 'PROCESSING_ERRORS', errors };
       const counts = await discrepancies.counts(range, t);
       const unmatchedBlock = counts[UNMATCHED_LOG_KIND] > 0 && !job.acceptUnmatched;
       if (discrepancies.hasOpenRecords(counts) || unmatchedBlock) {

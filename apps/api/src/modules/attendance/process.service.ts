@@ -276,28 +276,35 @@ export function createProcessService(
   }
 
   /**
-   * How many days `processRange` would write or remove for `[from, to]` right now, computed in `t`
-   * and written nowhere. It takes no employee advisory locks: the period approval calls it while
+   * How many days `processRange` would write or remove for `[from, to]` right now, and the
+   * per-employee problems it would report (`NO_ACTIVE_POLICY`: days that get no record at all),
+   * computed in `t` and written nowhere. It takes no employee advisory locks: the period approval calls it while
    * holding its period FOR UPDATE, when no writer of those dates can be running (each takes FOR
    * SHARE first), to prove every record is current before approving.
    */
-  async function pendingChanges(input: ProcessRangeInput, t: Transaction): Promise<number> {
+  async function pendingChanges(
+    input: ProcessRangeInput,
+    t: Transaction,
+  ): Promise<{ changes: number; errors: ProcessResult['errors'] }> {
     const { from, to } = input;
-    if (to < from) return 0;
+    const none = { changes: 0, errors: [] };
+    if (to < from) return none;
     const locked = await periods.lockedDates(from, to, t);
     const dates = dateRange(from, to).filter((d) => !locked.has(d));
-    if (dates.length === 0) return 0;
+    if (dates.length === 0) return none;
     const ids = input.employeeIds
       ? [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort()
       : await repo.employeesForRange(from, to, t);
-    let pending = 0;
+    let changes = 0;
+    const errors: ProcessResult['errors'] = [];
     for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
       const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
       const data = await loadChunk(chunk, from, to, t);
       const out = computeChunk(data, chunk, dates, true);
-      pending += out.days.length + removalsOf(data, out).length;
+      changes += out.days.length + removalsOf(data, out).length;
+      errors.push(...out.errors);
     }
-    return pending;
+    return { changes, errors };
   }
 
   /** Existing records of days that no longer qualify (a missing policy never removes one). */

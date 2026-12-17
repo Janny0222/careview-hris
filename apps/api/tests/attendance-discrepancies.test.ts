@@ -24,7 +24,7 @@ import {
   insertLog,
   recordOn,
 } from './setup/attendance.ts';
-import { resetDb, testSequelize } from './setup/db.ts';
+import { resetAttendanceConfig, resetDb, testSequelize } from './setup/db.ts';
 import { clearEmployees, createOrgFixture, type OrgFixture } from './setup/employees.ts';
 
 /** Synthetic data only. D = 2026-12-01 (Tuesday); the branch schedule is Mon-Fri 08:00-17:00. */
@@ -607,6 +607,46 @@ describe('period attendance approval', () => {
     expect(
       (await resolve({ employeeId: e, workDate: D, kind: 'EXCUSED', replace: true })).status,
     ).toBe(201);
+  });
+
+  it('a date with no active attendance policy blocks the approval with PROCESSING_ERRORS; the period stays OPEN', async () => {
+    const e = await hireEmployee(fx, no());
+    for (const day of [D, D2]) {
+      await insertLog(e, `${day}T08:00`, 'IN');
+      await insertLog(e, `${day}T17:00`, 'OUT');
+    }
+    const period = await createPeriod(app, hr, D, D2);
+    // A policy gap: the version in force ends on D and nothing covers D2.
+    await testSequelize.query(
+      `UPDATE attendance_policies SET valid_to = :d
+       WHERE activated_at IS NOT NULL AND valid_to IS NULL`,
+      { replacements: { d: D } },
+    );
+    try {
+      const res = await approveViaApi(app, hr, period.id, { version: period.version });
+      expect(res.status).toBe('COMPLETED');
+      expect(res.result).toEqual({
+        approved: false,
+        code: 'PROCESSING_ERRORS',
+        errors: [
+          {
+            employeeId: e,
+            code: 'NO_ACTIVE_POLICY',
+            message: expect.stringContaining(D2),
+          },
+        ],
+      });
+      expect(await periodOf(app, hr, period.id)).toMatchObject({
+        attendanceStatus: 'OPEN',
+        version: period.version,
+      });
+      // D2 never got a record; D's record is not approved.
+      expect(await recordOn(e, D2)).toBeUndefined();
+      expect((await recordOn(e, D))!.approved).toBe(false);
+      expect(await audits('payroll_period.attendance_approved')).toEqual([]);
+    } finally {
+      await resetAttendanceConfig();
+    }
   });
 
   it('a stale version is 409 at the request and VERSION_CONFLICT in the job', async () => {
