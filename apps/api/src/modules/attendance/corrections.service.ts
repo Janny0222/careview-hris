@@ -403,8 +403,8 @@ export function createCorrectionsService(
      * (and D+1 when a log falls on it) through `processRange`. A requested time that already
      * exists as a live log of the employee (any source) is skipped, with a `log_already_stored`
      * adjustment row and a `skipped` entry in the audit row, so restating the whole day works.
-     * A time held by a voided (or unlinked) log would hit the idempotency key: `409 LOG_EXISTS`
-     * (F27); the void is never undone.
+     * A time matching a voided log of the employee (any source or device), or held by an
+     * unlinked log under the idempotency key, is `409 LOG_EXISTS` (F27): the void is never undone.
      */
     async approve(
       id: string,
@@ -462,8 +462,9 @@ export function createCorrectionsService(
               );
               continue;
             }
-            if (stored.some((s) => s.holdsKey)) {
-              // A voided (or unlinked) log holds the key; a human void is never undone.
+            if (stored.some((s) => (s.own && s.voided) || s.holdsKey)) {
+              // A voided log of the employee (any source or device: re-adding the time would undo
+              // the void, which is never done), or a log holding the idempotency key.
               throw new AppError(
                 409,
                 'LOG_EXISTS',

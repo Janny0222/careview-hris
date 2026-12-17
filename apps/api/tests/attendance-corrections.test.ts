@@ -569,6 +569,25 @@ describe('restated and duplicate times (fix round 1)', () => {
     ).toHaveLength(1);
   });
 
+  it('a requested time matching a voided imported log with a device id is 409 LOG_EXISTS', async () => {
+    // A Format B SUMMARY OUT at 17:00, voided by HR: it holds no key a CORRECTION insert takes.
+    const summary = await insertLog(empA, `${D}T17:00`, 'OUT', 'SUMMARY');
+    await processService.processRange({ employeeIds: [empA], from: D, to: D });
+    const voided = await call(app, hr, 'POST', '/api/v1/attendance/log-voids', {
+      logId: summary,
+      reason: 'The summary row was keyed for the wrong day',
+    });
+    expect(voided.status, JSON.stringify(voided.body)).toBe(201);
+
+    const req = await filed(userA);
+    const res = await call(app, hr, 'POST', `${HR}/${req.id}/approve`, { version: 1 });
+    expectError(res, 409, 'LOG_EXISTS');
+    expect(res.body.error.message).toMatch(/voided/);
+    expect((await call(app, hr, 'GET', `${HR}/${req.id}`)).body.request.status).toBe('PENDING');
+    expect(await correctionLogs()).toHaveLength(0);
+    expect(await recordOn(empA, D)).toMatchObject({ status: 'PENDING_REVIEW' });
+  });
+
   it('duplicate times inside one request are 400 at filing', async () => {
     expectError(
       await call(app, userA, 'POST', ME, {

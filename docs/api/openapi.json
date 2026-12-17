@@ -8307,7 +8307,7 @@
     "/api/v1/attendance/corrections/{id}/approve": {
       "post": {
         "summary": "Approve a pending correction: add its CORRECTION logs, then recompute the day",
-        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; A requested time that already exists as a live log of the employee is skipped (adjustment field log_already_stored, audit after.skipped); 409 LOG_EXISTS when a requested time is held by a voided or unlinked log (the void is never undone). Answers { request, record, process }.",
+        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; A requested time that already exists as a live log of the employee is skipped (adjustment field log_already_stored, audit after.skipped); 409 LOG_EXISTS when a requested time matches a voided log of the employee (any source or device) or an unlinked log holding the same key (the void is never undone). Answers { request, record, process }.",
         "tags": [
           "attendance"
         ],
