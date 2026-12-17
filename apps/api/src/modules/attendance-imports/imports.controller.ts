@@ -1,5 +1,6 @@
 import {
   cancelImportSchema,
+  confirmDtrImportSchema,
   createMappingProfileSchema,
   dtrMappingSchema,
   dtrProfilesQuerySchema,
@@ -7,6 +8,8 @@ import {
   dtrUploadSchema,
   importRowsQuerySchema,
   listDtrImportsQuerySchema,
+  relinkLogsSchema,
+  unmatchedLogsQuerySchema,
   uuidSchema,
 } from '@careview/validation';
 import type { Request, RequestHandler } from 'express';
@@ -88,6 +91,21 @@ export function dtrImportsController(service: DtrImportsService) {
     await sendXlsx(res, stream, 'careview-dtr-import-errors.xlsx');
   };
 
+  const confirm: RequestHandler = async (req, res) => {
+    const id = idOf(req);
+    const input = parseOrThrow(confirmDtrImportSchema, req.body);
+    res.status(202).json(await service.confirm(actorId(req), id, input, meta(req)));
+  };
+
+  const unmatchedLogs: RequestHandler = async (req, res) => {
+    res.json(await service.unmatchedLogs(parseOrThrow(unmatchedLogsQuerySchema, req.query)));
+  };
+
+  const relink: RequestHandler = async (req, res) => {
+    const input = parseOrThrow(relinkLogsSchema, req.body ?? {});
+    res.json(await service.relink(actorId(req), input, meta(req)));
+  };
+
   const preview: RequestHandler = async (req, res) => {
     res.json(await service.preview(idOf(req)));
   };
@@ -117,6 +135,9 @@ export function dtrImportsController(service: DtrImportsService) {
     cancel,
     errorReport,
     preview,
+    confirm,
+    unmatchedLogs,
+    relink,
     listProfiles,
     createProfile,
     deleteProfile,

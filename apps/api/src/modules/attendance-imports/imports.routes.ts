@@ -20,4 +20,12 @@ export function dtrImportsRoutes(r: RouteTable, service: DtrImportsService): voi
   r.post('/:id/cancel', c.cancel);
   r.get('/:id/error-report', c.errorReport);
   r.get('/:id/preview', c.preview);
+  r.post('/:id/confirm', c.confirm);
+}
+
+/** Mounted at /api/v1/attendance/unmatched-logs: imported logs whose employee was unknown. */
+export function unmatchedLogsRoutes(r: RouteTable, service: DtrImportsService): void {
+  const c = dtrImportsController(service);
+  r.get('/', c.unmatchedLogs);
+  r.post('/relink', c.relink);
 }

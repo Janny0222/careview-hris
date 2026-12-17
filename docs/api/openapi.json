@@ -7140,6 +7140,197 @@
         }
       }
     },
+    "/api/v1/attendance/unmatched-logs": {
+      "get": {
+        "summary": "Imported logs whose employee number matched no employee, grouped by number",
+        "description": "Each group: employeeNoRaw, logCount, firstAt/lastAt (Manila wall time), batchIds, and employee (the live employee the number matches now, so a relink would link them; else null).",
+        "tags": [
+          "attendance"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "attendance:manage",
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            },
+            "required": false,
+            "name": "pageSize",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": {}
+                      }
+                    },
+                    "meta": {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer"
+                        },
+                        "pageSize": {
+                          "type": "integer"
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "pageSize",
+                        "total"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/attendance/unmatched-logs/relink": {
+      "post": {
+        "summary": "Link unmatched logs to the employee whose number now matches",
+        "description": "Every unmatched number, or only employeeNoRaw. Only employee_id changes (the one UPDATE raw logs allow). Logs on a locked date stay unmatched (skippedLocked). Audited per employee as dtr.relinked; then processing of those employees over the range of each batch their logs came from. Answers { linked, skippedLocked, employees, jobIds }.",
+        "tags": [
+          "attendance"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "attendance:manage",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "employeeNoRaw": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/attendance": {
       "get": {
         "summary": "The signed-in employee's own daily records (max 62 days)",
@@ -12049,6 +12240,109 @@
         }
       }
     },
+    "/api/v1/attendance-imports/{id}/confirm": {
+      "post": {
+        "summary": "Confirm a validated DTR batch and start the commit job",
+        "description": "From VALIDATED only (409 INVALID_STATE otherwise, so a second confirm is 409); 409 VERSION_CONFLICT on a stale version. When the same file (sha256) has been confirmed for an overlapping range, overrideReason is required (409 DUPLICATE_FILE). Answers 202 { jobId }. The job inserts the logs in chunks with ON CONFLICT DO NOTHING (a stored log is skipped as already imported), stores unknown-employee rows' logs without an employee, voids superseded summary logs, declares breaks, re-checks locked dates (rows on a date approved since validation become INVALID PERIOD_LOCKED, the rest commit), sets COMPLETED with stats { ..., inserted, alreadyImported } (logs), audits dtr.imported and enqueues processing of every active employee over the range.",
+        "tags": [
+          "attendance-imports"
+        ],
+        "security": [
+          {
+            "cookieAuth": [],
+            "csrfToken": []
+          }
+        ],
+        "x-permission": "attendance:import",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reviewedWarnings": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  "overrideReason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "reviewedWarnings",
+                  "version"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/jobs/{id}": {
       "get": {
         "summary": "Get a background job (job:read or the job's creator)",
@@ -12217,7 +12511,10 @@
                 "dtr.failed",
                 "dtr.cancelled",
                 "dtr.error_report.downloaded",
-                "dtr.log_restored"
+                "dtr.log_restored",
+                "dtr.confirmed",
+                "dtr.imported",
+                "dtr.relinked"
               ]
             },
             "required": false,

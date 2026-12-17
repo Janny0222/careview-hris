@@ -106,6 +106,11 @@ export const DTR_SUMMARY_DEVICE_ID = 'SUMMARY';
  * Row counts of a validated DTR batch. `unknownEmployee` rows are INVALID and counted in
  * `invalid` too; `alreadyImported` rows are WARNING (skipped at commit) and counted in
  * `warning` too.
+ *
+ * Once the commit has run, the row counts are recounted (a row on a date locked after validation
+ * became INVALID PERIOD_LOCKED) and `inserted` and `alreadyImported` count logs, not rows:
+ * `inserted` logs this batch stored, `alreadyImported` logs of its committed rows whose
+ * idempotency key was already stored (skipped, Decision 15).
  */
 export interface DtrImportStats {
   total: number;
@@ -115,6 +120,8 @@ export interface DtrImportStats {
   duplicate: number;
   unknownEmployee: number;
   alreadyImported: number;
+  /** Set by the commit: logs inserted. */
+  inserted?: number;
 }
 
 /** A day of the import preview calendar strip (doc 08 §8). */

@@ -1,4 +1,4 @@
-export { dtrImportsRoutes } from './imports.routes.ts';
+export { dtrImportsRoutes, unmatchedLogsRoutes } from './imports.routes.ts';
 export {
   createDtrImportsService,
   dtrImportsService,

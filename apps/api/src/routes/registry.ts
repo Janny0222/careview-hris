@@ -15,6 +15,9 @@ import {
   dtrProfilesQuerySchema,
   dtrTemplateQuerySchema,
   listDtrImportsQuerySchema,
+  confirmDtrImportSchema,
+  relinkLogsSchema,
+  unmatchedLogsQuerySchema,
   archiveEmployeeSchema,
   archiveOrgSchema,
   bankAccountSchema,
@@ -762,6 +765,29 @@ export const routeRegistry: readonly RouteSpec[] = [
   },
   {
     method: 'GET',
+    path: '/api/v1/attendance/unmatched-logs',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Imported logs whose employee number matched no employee, grouped by number',
+      description:
+        'Each group: employeeNoRaw, logCount, firstAt/lastAt (Manila wall time), batchIds, and employee (the live employee the number matches now, so a relink would link them; else null).',
+      query: unmatchedLogsQuerySchema,
+      response: listEnvelope,
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/attendance/unmatched-logs/relink',
+    permission: 'attendance:manage',
+    docs: {
+      summary: 'Link unmatched logs to the employee whose number now matches',
+      description:
+        'Every unmatched number, or only employeeNoRaw. Only employee_id changes (the one UPDATE raw logs allow). Logs on a locked date stay unmatched (skippedLocked). Audited per employee as dtr.relinked; then processing of those employees over the range of each batch their logs came from. Answers { linked, skippedLocked, employees, jobIds }.',
+      body: relinkLogsSchema,
+    },
+  },
+  {
+    method: 'GET',
     path: '/api/v1/me/attendance',
     permission: 'self:attendance',
     docs: {
@@ -1274,6 +1300,20 @@ export const routeRegistry: readonly RouteSpec[] = [
       description:
         "For each employee matched by a VALID, WARNING or DUPLICATE row and each date of the range on which they are active: the attendance engine run in memory on stored logs plus this batch's usable logs, with superseded logs voided and restored ones live (nothing is written). ambiguousDays lists days processing cannot settle (reason NO_ACTIVE_POLICY or SCHEDULE_INVALID) and days with logs that need review or whose log types were inferred. 409 INVALID_STATE unless VALIDATED.",
       params: idParam,
+    },
+  },
+
+  {
+    method: 'POST',
+    path: '/api/v1/attendance-imports/:id/confirm',
+    permission: 'attendance:import',
+    docs: {
+      summary: 'Confirm a validated DTR batch and start the commit job',
+      description:
+        "From VALIDATED only (409 INVALID_STATE otherwise, so a second confirm is 409); 409 VERSION_CONFLICT on a stale version. When the same file (sha256) has been confirmed for an overlapping range, overrideReason is required (409 DUPLICATE_FILE). Answers 202 { jobId }. The job inserts the logs in chunks with ON CONFLICT DO NOTHING (a stored log is skipped as already imported), stores unknown-employee rows' logs without an employee, voids superseded summary logs, declares breaks, re-checks locked dates (rows on a date approved since validation become INVALID PERIOD_LOCKED, the rest commit), sets COMPLETED with stats { ..., inserted, alreadyImported } (logs), audits dtr.imported and enqueues processing of every active employee over the range.",
+      params: idParam,
+      body: confirmDtrImportSchema,
+      status: 202,
     },
   },
 

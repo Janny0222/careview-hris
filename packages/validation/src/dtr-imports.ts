@@ -85,3 +85,27 @@ export const listDtrImportsQuerySchema = z.object({
   format: z.enum(DTR_FORMATS).optional(),
 });
 export type ListDtrImportsQuery = z.infer<typeof listDtrImportsQuerySchema>;
+
+/**
+ * `POST /attendance-imports/:id/confirm`. `overrideReason` is required when the same file
+ * (sha256) was already confirmed for an overlapping range (doc 08 §6).
+ */
+export const confirmDtrImportSchema = z.strictObject({
+  reviewedWarnings: z.literal(true),
+  overrideReason: z.string().trim().min(1).max(500).optional(),
+  version: z.number().int().min(1),
+});
+export type ConfirmDtrImportInput = z.infer<typeof confirmDtrImportSchema>;
+
+/** `GET /attendance/unmatched-logs`: imported logs whose employee number matched no one. */
+export const unmatchedLogsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type UnmatchedLogsQuery = z.infer<typeof unmatchedLogsQuerySchema>;
+
+/** `POST /attendance/unmatched-logs/relink`: every unmatched number, or only this one. */
+export const relinkLogsSchema = z.strictObject({
+  employeeNoRaw: z.string().trim().min(1).max(100).optional(),
+});
+export type RelinkLogsInput = z.infer<typeof relinkLogsSchema>;

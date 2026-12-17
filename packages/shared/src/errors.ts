@@ -29,6 +29,7 @@ export const ERROR_CODES = [
   'SAME_AUTHOR',
   'NO_ACTIVE_POLICY',
   'LOG_EXISTS',
+  'DUPLICATE_FILE',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

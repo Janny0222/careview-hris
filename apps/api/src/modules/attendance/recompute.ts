@@ -67,7 +67,8 @@ export function processJobKey(employeeIds: readonly string[], from: string, to: 
 /**
  * Sends one job per chunk of 50 employees (sorted by id). On the stately queue a job with the
  * same key that is already queued absorbs this request (it has not run yet, so it will see the
- * new data); one that is running does not, and a second job is queued behind it (F3).
+ * new data); one that is running does not, and a second job is queued behind it (F3). With
+ * `transaction` the jobs are sent in it: they exist only if it commits.
  */
 export async function enqueueProcessJobs(
   employeeIds: readonly string[],
@@ -75,6 +76,7 @@ export async function enqueueProcessJobs(
   to: string,
   reason: string,
   createdBy: string | null,
+  transaction?: Transaction,
 ): Promise<string[]> {
   const ids = [...new Set(employeeIds.map((id) => id.toLowerCase()))].sort();
   const jobIds: string[] = [];
@@ -85,6 +87,7 @@ export async function enqueueProcessJobs(
       await enqueue(QUEUES.attendanceProcess, data, {
         singletonKey: processJobKey(chunk, from, to),
         createdBy,
+        ...(transaction && { transaction }),
       }),
     );
   }

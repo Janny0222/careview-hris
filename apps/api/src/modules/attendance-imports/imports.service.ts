@@ -13,6 +13,7 @@ import {
 import {
   dtrColumnMappingSchema,
   type CancelImportInput,
+  type ConfirmDtrImportInput,
   type CreateMappingProfileInput,
   type DtrColumnMapping,
   type DtrMappingInput,
@@ -20,6 +21,8 @@ import {
   type DtrUploadInput,
   type ImportRowsQuery,
   type ListDtrImportsQuery,
+  type RelinkLogsInput,
+  type UnmatchedLogsQuery,
 } from '@careview/validation';
 import type { Transaction } from 'sequelize';
 import { env } from '../../config/env.ts';
@@ -45,6 +48,7 @@ import { todayInManila } from '../../utils/dates.ts';
 import { attendanceRepository } from '../attendance/attendance.repository.ts';
 import { processService as defaultProcessService } from '../attendance/process.service.ts';
 import type { PreviewDay, ProcessService } from '../attendance/process.service.ts';
+import { enqueueProcessJobs } from '../attendance/recompute.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { cleanFileName } from '../documents/documents.service.ts';
@@ -56,6 +60,7 @@ import {
 import { createFilesService, File, filesService, type FilesService } from '../files/index.ts';
 import { periodsService } from '../payroll-periods/index.ts';
 import { resolveShifts } from '../schedules/index.ts';
+import { commitDtrChunk } from './commit-rows.ts';
 import {
   dtrImportsRepository,
   logKey,
@@ -64,6 +69,7 @@ import {
   type DtrIssue,
   type DtrRowPayload,
   type DtrStagedRow,
+  type RelinkCandidate,
 } from './imports.repository.ts';
 import {
   buildDtrTemplate,
@@ -287,6 +293,8 @@ export interface DtrImportsDeps {
   process?: Pick<ProcessService, 'previewRange'>;
   today?: () => string;
   maxRows?: number;
+  /** Rows per commit transaction (tests use a small one). */
+  commitChunkSize?: number;
 }
 
 const mappingSnapshot = (b: DtrBatchRow) => ({
@@ -340,7 +348,8 @@ function statsOf(rows: ValidatedDtrRow[]): DtrImportStats {
 const midnight = (date: string) => manilaToInstant(`${date}T00:00:00`);
 
 /**
- * DTR imports: upload, mapping, the validate job, the error report and the preview (Task 8).
+ * DTR imports: upload, mapping, the validate job, the error report and the preview (Task 8);
+ * confirm, the commit job and relinking unmatched logs (Task 9, the commit in commit-rows.ts).
  *
  * Contract for the commit (Task 9), per usable row (VALID or WARNING, matched, not
  * ALREADY_IMPORTED), all in the batch's commit transaction:
@@ -362,10 +371,11 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
   const processor = deps.process ?? defaultProcessService;
   const today = deps.today ?? (() => todayInManila());
   const maxRows = deps.maxRows ?? env.IMPORT_MAX_ROWS;
+  const commitChunkSize = deps.commitChunkSize ?? ROW_CHUNK;
 
   function record(
     action: AuditAction,
-    resourceType: 'attendance_import_batch' | 'import_mapping_profile',
+    resourceType: 'attendance_import_batch' | 'import_mapping_profile' | 'employee',
     resourceId: string,
     actorId: string | null,
     meta: RequestMeta,
@@ -439,6 +449,21 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
   async function duplicateFileOf(b: DtrBatchRow, t?: Transaction): Promise<DuplicateFile> {
     const other = await repo.duplicateFileBatch(b.fileSha256, b.rangeStart, b.rangeEnd, b.id, t);
     return other ? { batchId: other.id, code: DUPLICATE_FILE_CODE } : null;
+  }
+
+  /**
+   * F15 / Decision 11: processing of every employee active for processing (F24) over the
+   * batch range, never-processed dates included, sent in `t` (jobs of 50 employees; a range is
+   * at most 31 days).
+   */
+  async function enqueueBatchProcessing(
+    b: DtrBatchRow,
+    reason: AuditAction,
+    actorId: string | null,
+    t: Transaction,
+  ): Promise<string[]> {
+    const ids = await attendanceRepository.employeesForRange(b.rangeStart, b.rangeEnd, t);
+    return enqueueProcessJobs(ids, b.rangeStart, b.rangeEnd, reason, actorId, t);
   }
 
   return {
@@ -899,6 +924,274 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
             })),
         ),
       };
+    },
+
+    /**
+     * VALIDATED -> CONFIRMED with the commit job, in one transaction under the batch row lock. A
+     * second confirm finds the batch CONFIRMED: 409 INVALID_STATE. The duplicate-file rule is
+     * checked again here (under a per-file lock, so two batches of one file cannot both slip
+     * through): a batch of the same file confirmed for an overlapping range since validation
+     * means `overrideReason` is required (409 DUPLICATE_FILE).
+     */
+    async confirm(
+      actorId: string,
+      id: string,
+      input: ConfirmDtrImportInput,
+      meta: RequestMeta,
+    ): Promise<{ jobId: string }> {
+      return sequelize.transaction(async (t) => {
+        const before = await getBatch(id, t, true);
+        if (before.status !== 'VALIDATED') {
+          throw invalidState(
+            `Only a VALIDATED batch can be confirmed; this one is ${before.status}`,
+          );
+        }
+        if (before.version !== input.version) throw staleVersion();
+        await repo.lockFile(before.fileSha256, t);
+        const duplicate = await duplicateFileOf(before, t);
+        if (duplicate && input.overrideReason === undefined) {
+          throw new AppError(
+            409,
+            DUPLICATE_FILE_CODE,
+            'This file was already imported for an overlapping range; give an override reason to import it again',
+            { batchId: duplicate.batchId, field: 'overrideReason' },
+          );
+        }
+        // Not the validate job's key: that job may still be listed as created or retrying.
+        const jobId = await enqueue(
+          QUEUES.dtrImport,
+          { batchId: id, step: 'commit' },
+          { transaction: t, singletonKey: `${id}:commit`, createdBy: actorId },
+        );
+        const after = await repo.updateBatch(
+          id,
+          {
+            status: 'CONFIRMED',
+            overrideReason: input.overrideReason ?? null,
+            confirmedBy: actorId,
+            confirmedAt: new Date(),
+            commitJobId: jobId,
+          },
+          actorId,
+          t,
+        );
+        await record('dtr.confirmed', 'attendance_import_batch', id, actorId, meta, t, {
+          before: { status: before.status },
+          after: {
+            status: after.status,
+            stats: after.stats,
+            duplicateOf: duplicate?.batchId ?? null,
+            commitJobId: jobId,
+          },
+          reason: input.overrideReason,
+        });
+        return { jobId };
+      });
+    },
+
+    /**
+     * The commit job: CONFIRMED -> PROCESSING, then {@link commitDtrChunk} in transactions of
+     * `commitChunkSize` rows (a retry resumes after the last committed chunk: committed rows are
+     * marked, and a log already stored is never inserted again), then in one transaction the
+     * final stats (counted from the database, so exact after a retry), COMPLETED, the
+     * `dtr.imported` audit entry and the processing jobs (F15). Returns the final stats, or null
+     * when the batch is not CONFIRMED or PROCESSING (cancelled, or already completed).
+     */
+    async commitBatch(
+      batchId: string,
+      onProgress: (pct: number) => Promise<void> = async () => undefined,
+    ): Promise<DtrImportStats | null> {
+      const batch = await sequelize.transaction(async (t) => {
+        const b = await repo.findBatch(batchId, t, true);
+        if (b?.status === 'CONFIRMED') {
+          return repo.updateBatch(batchId, { status: 'PROCESSING' }, null, t);
+        }
+        return b?.status === 'PROCESSING' ? b : null;
+      });
+      if (!batch) return null;
+      const actorId = (batch.confirmedBy ?? batch.updatedBy)!;
+      const correlationId = batch.commitJobId ?? batchId;
+      const ctx = {
+        batch,
+        actorId,
+        correlationId,
+        repo,
+        audit,
+        lockedDates: (from: string, to: string, t: Transaction) =>
+          periodsService.lockedDates(from, to, t),
+        chunkSize: commitChunkSize,
+      };
+      const total = await repo.countPendingCommitRows(batchId);
+      let done = 0;
+      for (;;) {
+        const n = await sequelize.transaction((t) => commitDtrChunk(ctx, t));
+        if (n === 0) break;
+        done += n;
+        await onProgress((done / Math.max(total, 1)) * 95);
+      }
+
+      const stats = await sequelize.transaction(async (t) => {
+        const locked = await getBatch(batchId, t, true);
+        if (locked.status !== 'PROCESSING') return null;
+        const final = await repo.commitStats(batchId, t);
+        await repo.updateBatch(
+          batchId,
+          { status: 'COMPLETED', completedAt: new Date(), stats: final },
+          null,
+          t,
+        );
+        const jobIds = await enqueueBatchProcessing(locked, 'dtr.imported', actorId, t);
+        await record(
+          'dtr.imported',
+          'attendance_import_batch',
+          batchId,
+          actorId,
+          { correlationId },
+          t,
+          {
+            before: { status: 'PROCESSING' },
+            after: { status: 'COMPLETED', ...final, processJobs: jobIds.length },
+          },
+        );
+        return final;
+      });
+      await onProgress(100);
+      return stats;
+    },
+
+    /**
+     * The last attempt of a commit job failed: FAILED with the stats of what was committed, and
+     * processing of the range enqueued (the committed chunks' logs are stored). Audited as
+     * dtr.failed.
+     */
+    async markCommitFailed(batchId: string, err: unknown, jobId: string): Promise<void> {
+      await sequelize.transaction(async (t) => {
+        const batch = await repo.findBatch(batchId, t, true);
+        if (!batch || !['CONFIRMED', 'PROCESSING'].includes(batch.status)) return;
+        const stats = await repo.commitStats(batchId, t);
+        await repo.updateBatch(batchId, { status: 'FAILED', stats }, null, t);
+        const actorId = batch.confirmedBy ?? batch.updatedBy;
+        await enqueueBatchProcessing(batch, 'dtr.failed', actorId, t);
+        await record(
+          'dtr.failed',
+          'attendance_import_batch',
+          batchId,
+          actorId,
+          { correlationId: jobId },
+          t,
+          {
+            before: { status: batch.status },
+            after: {
+              status: 'FAILED',
+              step: 'commit',
+              stats,
+              message: err instanceof AppError ? err.message : 'The commit job failed',
+            },
+          },
+        );
+      });
+    },
+
+    /** Imported logs stored without an employee (doc 08 §5), grouped by employee number. */
+    async unmatchedLogs(query: UnmatchedLogsQuery) {
+      const { rows, total } = await repo.listUnmatched(query);
+      return { data: rows, meta: { page: query.page, pageSize: query.pageSize, total } };
+    },
+
+    /**
+     * Links unmatched logs (every number, or `employeeNoRaw`) to the live employee whose number
+     * now matches: the only UPDATE raw logs allow. A log on a locked date (its Format B work
+     * date, else its own date) stays unmatched (`skippedLocked`). A relinked summary day gets
+     * its declared break when it has none. One `dtr.relinked` audit entry per employee; then
+     * processing of those employees over the range of each batch their logs came from, as the
+     * import would have done had they existed (F15), sent in the same transaction.
+     */
+    async relink(actorId: string, input: RelinkLogsInput, meta: RequestMeta) {
+      return sequelize.transaction(async (t) => {
+        const candidates = await repo.relinkCandidates(input.employeeNoRaw ?? null, t);
+        const dateOf = (c: RelinkCandidate) => c.raw?.workDate ?? c.date;
+        const dates = candidates.map(dateOf).sort();
+        const locked =
+          dates.length > 0
+            ? await periodsService.lockedDates(dates[0]!, dates.at(-1)!, t)
+            : new Set<string>();
+        const open = candidates.filter((c) => !locked.has(dateOf(c)));
+        const linked = await repo.linkLogs(
+          open.map((c) => ({ id: c.id, employeeId: c.employeeId })),
+          t,
+        );
+        const breaks = new Map<
+          string,
+          { employeeId: string; workDate: string; minutes: number; batchId: string | null }
+        >();
+        for (const c of open) {
+          const minutes = c.raw?.breakMinutes;
+          if (c.raw?.workDate && typeof minutes === 'number') {
+            breaks.set(`${c.employeeId}|${c.raw.workDate}`, {
+              employeeId: c.employeeId,
+              workDate: c.raw.workDate,
+              minutes,
+              batchId: c.batchId,
+            });
+          }
+        }
+        await repo.insertMissingBreaks([...breaks.values()], t);
+
+        const byEmployee = new Map<string, RelinkCandidate[]>();
+        for (const c of open)
+          byEmployee.set(c.employeeId, [...(byEmployee.get(c.employeeId) ?? []), c]);
+        for (const [employeeId, logs] of byEmployee) {
+          const days = logs.map((l) => l.date).sort();
+          await record('dtr.relinked', 'employee', employeeId, actorId, meta, t, {
+            after: {
+              employeeNo: logs[0]!.employeeNo,
+              logCount: logs.length,
+              from: days[0],
+              to: days.at(-1),
+              batchIds: [...new Set(logs.flatMap((l) => (l.batchId ? [l.batchId] : [])))].sort(),
+            },
+          });
+        }
+
+        const jobIds: string[] = [];
+        const batchIds = [...new Set(open.flatMap((c) => (c.batchId ? [c.batchId] : [])))];
+        for (const b of await repo.batchRanges(batchIds)) {
+          const ids = [...new Set(open.filter((c) => c.batchId === b.id).map((c) => c.employeeId))];
+          jobIds.push(
+            ...(await enqueueProcessJobs(
+              ids,
+              b.rangeStart,
+              b.rangeEnd,
+              'dtr.relinked',
+              actorId,
+              t,
+            )),
+          );
+        }
+        // Not expected (only imports store unmatched logs): each such log's own dates.
+        for (const c of open.filter((l) => l.batchId === null)) {
+          jobIds.push(
+            ...(await enqueueProcessJobs(
+              [c.employeeId],
+              dateOf(c),
+              dateOf(c),
+              'dtr.relinked',
+              actorId,
+              t,
+            )),
+          );
+        }
+        return {
+          linked,
+          skippedLocked: candidates.length - open.length,
+          employees: [...byEmployee].map(([employeeId, logs]) => ({
+            employeeId,
+            employeeNo: logs[0]!.employeeNo,
+            logCount: logs.length,
+          })),
+          jobIds: [...new Set(jobIds)],
+        };
+      });
     },
 
     async listProfiles(query: DtrProfilesQuery) {
