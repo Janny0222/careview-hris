@@ -7256,7 +7256,7 @@
     "/api/v1/attendance/unmatched-logs/relink": {
       "post": {
         "summary": "Link unmatched logs to the employee whose number now matches",
-        "description": "Every unmatched number, or only employeeNoRaw. Only employee_id changes (the one UPDATE raw logs allow). Logs on a locked date stay unmatched (skippedLocked). Audited per employee as dtr.relinked; then processing of those employees over the range of each batch their logs came from. Answers { linked, skippedLocked, employees, jobIds }.",
+        "description": "Every unmatched number, or only employeeNoRaw. Only employee_id changes (the one UPDATE raw logs allow). Logs on a locked date (skippedLocked) or dated before the hire or after the separation (skippedNotEmployed) stay unmatched. Audited per employee as dtr.relinked; then processing of those employees over the range of each batch their logs came from. Answers { linked, skippedLocked, skippedNotEmployed, employees, jobIds }.",
         "tags": [
           "attendance"
         ],
@@ -12243,7 +12243,7 @@
     "/api/v1/attendance-imports/{id}/confirm": {
       "post": {
         "summary": "Confirm a validated DTR batch and start the commit job",
-        "description": "From VALIDATED only (409 INVALID_STATE otherwise, so a second confirm is 409); 409 VERSION_CONFLICT on a stale version. When the same file (sha256) has been confirmed for an overlapping range, overrideReason is required (409 DUPLICATE_FILE). Answers 202 { jobId }. The job inserts the logs in chunks with ON CONFLICT DO NOTHING (a stored log is skipped as already imported), stores unknown-employee rows' logs without an employee, voids superseded summary logs, declares breaks, re-checks locked dates (rows on a date approved since validation become INVALID PERIOD_LOCKED, the rest commit), sets COMPLETED with stats { ..., inserted, alreadyImported } (logs), audits dtr.imported and enqueues processing of every active employee over the range.",
+        "description": "From VALIDATED only (409 INVALID_STATE otherwise, so a second confirm is 409); 409 VERSION_CONFLICT on a stale version. When the same file (sha256) has been confirmed for an overlapping range, overrideReason is required (409 DUPLICATE_FILE). Answers 202 { jobId }. The job inserts the logs in chunks with ON CONFLICT DO NOTHING (a stored log is skipped as already imported), stores unknown-employee rows' logs without an employee, voids superseded summary logs, declares breaks, re-checks locked dates (rows on a date approved since validation become INVALID PERIOD_LOCKED, the rest commit), links stored logs of a matched number that have no employee yet, sets COMPLETED with stats (row counts as at validation, plus log counts logsInserted, logsAlreadyStored, logsLinked, logsSuperseded, logsRestored), audits dtr.imported and enqueues processing of every active employee over the range.",
         "tags": [
           "attendance-imports"
         ],
@@ -12512,6 +12512,7 @@
                 "dtr.cancelled",
                 "dtr.error_report.downloaded",
                 "dtr.log_restored",
+                "dtr.log_superseded",
                 "dtr.confirmed",
                 "dtr.imported",
                 "dtr.relinked"

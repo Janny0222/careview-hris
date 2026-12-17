@@ -72,6 +72,8 @@ export const AUDIT_ACTIONS = [
   'dtr.error_report.downloaded',
   /** Task 9 commit: a SUMMARY log an earlier import voided as superseded is live again. */
   'dtr.log_restored',
+  /** Task 9 commit: a stored SUMMARY log voided because the import replaces its day. */
+  'dtr.log_superseded',
   'dtr.confirmed',
   'dtr.imported',
   /** Unmatched imported logs linked to an employee created after the import. */

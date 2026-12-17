@@ -103,14 +103,16 @@ export type DtrProfileKind = (typeof DTR_PROFILE_KINDS)[DtrFormat];
 export const DTR_SUMMARY_DEVICE_ID = 'SUMMARY';
 
 /**
- * Row counts of a validated DTR batch. `unknownEmployee` rows are INVALID and counted in
- * `invalid` too; `alreadyImported` rows are WARNING (skipped at commit) and counted in
- * `warning` too.
+ * Stats of a DTR batch. The first seven fields are ROW counts and keep their validation meaning
+ * after the commit (doc 08 §7): `unknownEmployee` rows are INVALID and counted in `invalid` too;
+ * `alreadyImported` rows (every log already stored) are WARNING and counted in `warning` too.
+ * The commit recounts them from the staged rows, so a row on a date locked after validation
+ * moves to `invalid` (PERIOD_LOCKED).
  *
- * Once the commit has run, the row counts are recounted (a row on a date locked after validation
- * became INVALID PERIOD_LOCKED) and `inserted` and `alreadyImported` count logs, not rows:
- * `inserted` logs this batch stored, `alreadyImported` logs of its committed rows whose
- * idempotency key was already stored (skipped, Decision 15).
+ * The `logs*` fields are LOG counts, set once the commit has run (COMPLETED, or FAILED part
+ * way): logs this batch inserted, logs of its committed rows whose idempotency key was already
+ * stored (skipped, Decision 15), stored logs without an employee it linked to the matched
+ * employee, and logs it voided as superseded or un-voided as restored (Format B).
  */
 export interface DtrImportStats {
   total: number;
@@ -120,8 +122,11 @@ export interface DtrImportStats {
   duplicate: number;
   unknownEmployee: number;
   alreadyImported: number;
-  /** Set by the commit: logs inserted. */
-  inserted?: number;
+  logsInserted?: number;
+  logsAlreadyStored?: number;
+  logsLinked?: number;
+  logsSuperseded?: number;
+  logsRestored?: number;
 }
 
 /** A day of the import preview calendar strip (doc 08 §8). */

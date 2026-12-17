@@ -328,7 +328,7 @@ describe('DTR commit: Format B daily summary', () => {
     const done = await confirmAndCommit(batch);
     expect(done.status).toBe('COMPLETED');
     const stored = await logCount('batch_id = :id', { id: batch.id });
-    expect(done.stats).toMatchObject({ inserted: stored, alreadyImported: 0 });
+    expect(done.stats).toMatchObject({ logsInserted: stored, logsAlreadyStored: 0 });
     // Two logs (IN and OUT) per valid row, plus the unknown employee's row.
     expect(stored).toBeGreaterThanOrEqual(DTR_B_STATS.valid * 2);
     expect(await logCount("device_id <> 'SUMMARY'")).toBe(0);
@@ -381,7 +381,14 @@ describe('DTR commit: Format A acceptance', () => {
     // One log per usable row (valid + warning) and per unknown-employee row; the repeat is not.
     unknownLogs = DTR_A_ROWS.unknownEmployee.length;
     const expectedLogs = DTR_A_STATS.valid + DTR_A_STATS.warning + unknownLogs;
-    expect(done.stats).toEqual({ ...DTR_A_STATS, inserted: expectedLogs, alreadyImported: 0 });
+    expect(done.stats).toEqual({
+      ...DTR_A_STATS,
+      logsInserted: expectedLogs,
+      logsAlreadyStored: 0,
+      logsLinked: 0,
+      logsSuperseded: 0,
+      logsRestored: 0,
+    });
     expect(await logCount('batch_id = :id', { id: first.id })).toBe(expectedLogs);
     expect(
       await logCount('employee_id IS NULL AND employee_no_raw = :no', {
@@ -389,7 +396,7 @@ describe('DTR commit: Format A acceptance', () => {
       }),
     ).toBe(unknownLogs);
     const [imported] = await audits('dtr.imported', first.id);
-    expect(imported!.after).toMatchObject({ inserted: expectedLogs, alreadyImported: 0 });
+    expect(imported!.after).toMatchObject({ logsInserted: expectedLogs, logsAlreadyStored: 0 });
 
     // F15: every employee active in the range is processed, also one with no logs at all.
     const jobs = await drainProcessing();
@@ -425,7 +432,12 @@ describe('DTR commit: Format A acceptance', () => {
     const done = await confirmAndCommit(batch, { overrideReason: 'Re-sent by the branch' });
     expect(done.overrideReason).toBe('Re-sent by the branch');
     const attempted = DTR_A_STATS.valid + DTR_A_STATS.warning + unknownLogs;
-    expect(done.stats).toMatchObject({ inserted: 0, alreadyImported: attempted });
+    // Row counts keep their validation meaning; log counts are separate.
+    expect(done.stats).toMatchObject({
+      alreadyImported: DTR_A_STATS.valid + DTR_A_STATS.warning,
+      logsInserted: 0,
+      logsAlreadyStored: attempted,
+    });
     expect(await logCount()).toBe(logsBefore);
     await drainProcessing();
     expect(await allRecords()).toEqual(recordsBefore);
@@ -449,7 +461,11 @@ describe('DTR commit: Format A acceptance', () => {
       rangeEnd: '2026-12-17',
     });
     const done = await confirmAndCommit(batch);
-    expect(done.stats).toMatchObject({ inserted: 4, alreadyImported: stored.length });
+    expect(done.stats).toMatchObject({
+      alreadyImported: stored.length,
+      logsInserted: 4,
+      logsAlreadyStored: stored.length,
+    });
     expect(await logCount('batch_id = :id', { id: batch.id })).toBe(4);
 
     await drainProcessing();
@@ -511,8 +527,12 @@ describe('DTR commit: Format A acceptance', () => {
       invalid: 0,
       duplicate: 0,
       unknownEmployee: 0,
-      inserted: 10,
       alreadyImported: 2,
+      logsInserted: 10,
+      logsAlreadyStored: 2,
+      logsLinked: 0,
+      logsSuperseded: 0,
+      logsRestored: 0,
     });
     expect(await logCount('batch_id = :id', { id: batch.id })).toBe(10);
     const [dups] = await q<{ n: number }>(
@@ -602,12 +622,17 @@ describe('DTR commit: Format A acceptance', () => {
       )[0]?.minutes ?? null;
 
     const one = await confirmAndCommit((await validated(v1, 'B', range)).batch);
-    expect(one.stats).toMatchObject({ inserted: 2 });
+    expect(one.stats).toMatchObject({ logsInserted: 2, logsSuperseded: 0 });
     expect(await liveOf()).toEqual([{ at: '08:00' }, { at: '17:00' }]);
     expect(await breakOf()).toBe(60);
 
     const two = await confirmAndCommit((await validated(v2, 'B', range)).batch);
-    expect(two.stats).toMatchObject({ inserted: 2 });
+    expect(two.stats).toMatchObject({ logsInserted: 2, logsSuperseded: 2 });
+    const superseded = await audits('dtr.log_superseded', two.id);
+    expect(superseded.map((a) => a.reason)).toEqual([
+      `superseded by batch ${two.id}`,
+      `superseded by batch ${two.id}`,
+    ]);
     expect(await liveOf()).toEqual([{ at: '08:30' }, { at: '17:30' }]);
     expect(await breakOf()).toBeNull();
     const voids = await q<{ reason: string }>('SELECT reason FROM attendance_log_voids');
@@ -619,7 +644,14 @@ describe('DTR commit: Format A acceptance', () => {
     const { batch: three, duplicateFile } = await validated(v1, 'B', range);
     expect(duplicateFile?.batchId).toBe(one.id);
     const done = await confirmAndCommit(three, { overrideReason: 'The first summary was right' });
-    expect(done.stats).toMatchObject({ inserted: 0, alreadyImported: 2 });
+    expect(done.stats).toMatchObject({
+      alreadyImported: 0,
+      logsInserted: 0,
+      logsAlreadyStored: 2,
+      logsRestored: 2,
+      logsSuperseded: 2,
+    });
+    expect(await audits('dtr.log_superseded', three.id)).toHaveLength(2);
     expect(await liveOf()).toEqual([{ at: '08:00' }, { at: '17:00' }]);
     expect(await breakOf()).toBe(60);
     const restored = await audits('dtr.log_restored', three.id);
@@ -660,7 +692,12 @@ describe('DTR commit: Format A acceptance', () => {
 
     const done = await confirmAndCommit(batch);
     expect(done.status).toBe('COMPLETED');
-    expect(done.stats).toMatchObject({ valid: 2, invalid: 2, inserted: 2, alreadyImported: 0 });
+    expect(done.stats).toMatchObject({
+      valid: 2,
+      invalid: 2,
+      logsInserted: 2,
+      logsAlreadyStored: 0,
+    });
     const rows = await call(app, hr, 'GET', `${BASE}/${batch.id}/rows?status=INVALID`);
     expect(rows.body.data.map((r: { rowNo: number }) => r.rowNo)).toEqual([3, 4]);
     expect(
@@ -675,6 +712,7 @@ describe('DTR commit: Format A acceptance', () => {
     );
     expect(recs.map((r) => [r.workDate, r.flags])).toEqual([['2026-12-28', ['PRESENT']]]);
   });
+
   it('confirm re-checks the duplicate-file rule: a batch of the same file confirmed after validation needs an override', async () => {
     const no = '0902';
     const file = await workbook(A_HEADERS, [
@@ -693,11 +731,16 @@ describe('DTR commit: Format A acceptance', () => {
       code: 'DUPLICATE_FILE',
       details: { batchId: a.batch.id, field: 'overrideReason' },
     });
-    expect((await runCommit(a.batch.id)).stats).toMatchObject({ inserted: 2 });
+    expect((await runCommit(a.batch.id)).stats).toMatchObject({ logsInserted: 2 });
     const second = await confirmAndCommit(b.batch, {
       overrideReason: 'Checked: same export twice',
     });
-    expect(second.stats).toMatchObject({ inserted: 0, alreadyImported: 2 });
+    // Validated before the first committed: its rows were VALID (row counts keep that meaning).
+    expect(second.stats).toMatchObject({
+      alreadyImported: 0,
+      logsInserted: 0,
+      logsAlreadyStored: 2,
+    });
     await drainProcessing();
   });
 
@@ -726,7 +769,7 @@ describe('DTR commit: Format A acceptance', () => {
     expect(result?.status).toBe('failed');
     const after = await batchOf(batch.id);
     expect(after.status).toBe('FAILED');
-    expect(after.stats).toMatchObject({ inserted: 0 });
+    expect(after.stats).toMatchObject({ logsInserted: 0 });
     const [failed] = await audits('dtr.failed', batch.id);
     expect(failed!.after).toMatchObject({ status: 'FAILED', step: 'commit' });
     expect(JSON.stringify(failed!.after)).not.toContain('storage unavailable');
@@ -735,28 +778,38 @@ describe('DTR commit: Format A acceptance', () => {
     expect(jobs.every((j) => j.from === '2026-12-24' && j.to === '2026-12-24')).toBe(true);
   });
 
-  it('relink leaves a log on a locked date unmatched and gives a relinked summary day its declared break', async () => {
+  it('relink leaves logs on a locked date or before the hire unmatched and gives a relinked summary day its declared break', async () => {
     const no = '0997';
-    // A log stored before 2026-12-29 was approved (locked by the previous test).
+    // Stored while the number was unknown: one on a date approved afterwards, one before the hire.
     await testSequelize.query(
       `INSERT INTO raw_attendance_logs (source, employee_no_raw, logged_at, log_type, device_id)
-       VALUES ('IMPORT', :no, '2026-12-29T08:00:00+08:00', 'IN', 'DEV-97')`,
+       VALUES ('IMPORT', :no, '2026-12-26T08:00:00+08:00', 'IN', 'DEV-97'),
+              ('IMPORT', :no, '2025-12-15T08:00:00+08:00', 'IN', 'DEV-97')`,
       { replacements: { no } },
     );
+    await approvePeriod('2026-12-26', '2026-12-26');
     const day = '2026-12-31';
     const file = await workbook(B_HEADERS, [[no, day, '08:00', '17:00', 30]]);
     const { batch } = await validated(file, 'B', { rangeStart: day, rangeEnd: day });
     expect(batch.stats).toMatchObject({ invalid: 1, unknownEmployee: 1 });
     const done = await confirmAndCommit(batch);
-    expect(done.stats).toMatchObject({ inserted: 2 });
+    expect(done.stats).toMatchObject({ logsInserted: 2 });
     await drainProcessing();
 
     const id = await hireEmployee(fx, no, { from: '2026-01-01' });
     await assignSchedule('EMPLOYEE', id, daySchedule);
     const res = await call(app, hr, 'POST', `${UNMATCHED}/relink`, { employeeNoRaw: no });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toMatchObject({ linked: 2, skippedLocked: 1 });
-    expect(await logCount('employee_no_raw = :no AND employee_id IS NULL', { no })).toBe(1);
+    expect(res.body).toMatchObject({ linked: 2, skippedLocked: 1, skippedNotEmployed: 1 });
+    expect(await logCount('employee_no_raw = :no AND employee_id IS NULL', { no })).toBe(2);
+    // Both stay listed as unmatched.
+    const listed = (await call(app, hr, 'GET', UNMATCHED)).body.data as {
+      employeeNoRaw: string;
+      logCount: number;
+    }[];
+    expect(listed.find((g) => g.employeeNoRaw === no)?.logCount).toBe(2);
+    const [relinked] = await audits('dtr.relinked', id);
+    expect(relinked!.after).toMatchObject({ breaksDeclared: [{ workDate: day, minutes: 30 }] });
     const [declared] = await q<{ minutes: number }>(
       `SELECT minutes FROM attendance_declared_breaks WHERE employee_id = :id AND work_date = :day`,
       { id, day },
@@ -765,5 +818,142 @@ describe('DTR commit: Format A acceptance', () => {
     await drainProcessing();
     const rec = (await allRecords()).find((r) => r.employeeNo === no && r.workDate === day);
     expect(rec).toMatchObject({ flags: ['PRESENT'], status: 'OK', breakMin: 30 });
+  });
+
+  it('re-importing after the unknown employee is created links the stored logs (Format B: break declared)', async () => {
+    const no = '0996';
+    const day = '2026-12-22';
+    const range = { rangeStart: day, rangeEnd: day };
+    const file = await workbook(B_HEADERS, [[no, day, '08:00', '17:00', 45]]);
+    const first = await confirmAndCommit((await validated(file, 'B', range)).batch);
+    expect(first.stats).toMatchObject({ unknownEmployee: 1, logsInserted: 2, logsLinked: 0 });
+    await drainProcessing();
+
+    const id = await hireEmployee(fx, no, { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', id, daySchedule);
+    const again = await validated(file, 'B', range);
+    expect(again.duplicateFile?.batchId).toBe(first.id);
+    const done = await confirmAndCommit(again.batch, {
+      overrideReason: 'Employee 0996 now exists',
+    });
+    expect(done.stats).toMatchObject({ logsInserted: 0, logsAlreadyStored: 2, logsLinked: 2 });
+    expect(await logCount('employee_no_raw = :no AND employee_id = :id', { no, id })).toBe(2);
+    const [declared] = await q<{ minutes: number }>(
+      `SELECT minutes FROM attendance_declared_breaks WHERE employee_id = :id AND work_date = :day`,
+      { id, day },
+    );
+    expect(declared?.minutes).toBe(45);
+    const [relinked] = await audits('dtr.relinked', id);
+    expect(relinked!.after).toMatchObject({
+      batchId: again.batch.id,
+      logCount: 2,
+      breaksDeclared: [{ workDate: day, minutes: 45 }],
+    });
+    const links = await q<{ field: string }>(
+      `SELECT field FROM attendance_adjustments WHERE ref_id = :batchId AND field = 'log_link'`,
+      { batchId: again.batch.id },
+    );
+    expect(links).toHaveLength(2);
+
+    const jobs = await drainProcessing();
+    expect(jobs.flatMap((j) => j.employeeIds)).toContain(id);
+    const rec = (await allRecords()).find((r) => r.employeeNo === no && r.workDate === day);
+    expect(rec).toMatchObject({ flags: ['PRESENT'], status: 'OK', breakMin: 45, hasLogs: true });
+    const listed = (await call(app, hr, 'GET', UNMATCHED)).body.data as { employeeNoRaw: string }[];
+    expect(listed.map((g) => g.employeeNoRaw)).not.toContain(no);
+  });
+
+  it('re-importing after the unknown employee is created links ALREADY_IMPORTED Format A rows too', async () => {
+    const no = '0995';
+    const range = { rangeStart: '2026-12-22', rangeEnd: '2026-12-22' };
+    const file = await workbook(A_HEADERS, [
+      [no, '2026-12-22 08:00:00', 'IN', 'DEV-95'],
+      [no, '2026-12-22 17:00:00', 'OUT', 'DEV-95'],
+    ]);
+    const first = await confirmAndCommit((await validated(file, 'A', range)).batch);
+    expect(first.stats).toMatchObject({ unknownEmployee: 2, logsInserted: 2 });
+    await drainProcessing();
+
+    const id = await hireEmployee(fx, no, { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', id, daySchedule);
+    const again = await validated(file, 'A', range);
+    expect(again.batch.stats).toMatchObject({ warning: 2, alreadyImported: 2 });
+    const done = await confirmAndCommit(again.batch, {
+      overrideReason: 'Employee 0995 now exists',
+    });
+    expect(done.stats).toMatchObject({ alreadyImported: 2, logsInserted: 0, logsLinked: 2 });
+    await drainProcessing();
+    const rec = (await allRecords()).find(
+      (r) => r.employeeNo === no && r.workDate === '2026-12-22',
+    );
+    expect(rec).toMatchObject({ flags: ['PRESENT'], status: 'OK', hasLogs: true });
+  });
+
+  it('format B crash after chunk 1 then retry: restores, supersedes, audits and breaks are each written once', async () => {
+    const no = '0904';
+    const days = ['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25'];
+    const range = { rangeStart: days[0]!, rangeEnd: days.at(-1)! };
+    const v1 = await workbook(
+      B_HEADERS,
+      days.map((d) => [no, d, '08:00', '17:00', 60]),
+    );
+    const v2 = await workbook(
+      B_HEADERS,
+      days.map((d) => [no, d, '08:30', '17:30', 30]),
+    );
+    await confirmAndCommit((await validated(v1, 'B', range)).batch);
+    const two = await confirmAndCommit((await validated(v2, 'B', range)).batch);
+    expect(two.stats).toMatchObject({ logsSuperseded: 10 });
+    await drainProcessing();
+
+    const { batch: three } = await validated(v1, 'B', range);
+    expect((await confirm(three, { overrideReason: 'Back to the first summary' })).status).toBe(
+      202,
+    );
+    const service = createDtrImportsService({ storage: env.storage, commitChunkSize: 2 });
+    let chunks = 0;
+    await expect(
+      service.commitBatch(three.id, async () => {
+        chunks += 1;
+        if (chunks === 1) throw new Error('worker crashed');
+      }),
+    ).rejects.toThrow('worker crashed');
+    expect(await audits('dtr.log_restored', three.id)).toHaveLength(4);
+    expect(await audits('dtr.log_superseded', three.id)).toHaveLength(4);
+
+    await service.commitBatch(three.id);
+    const done = await batchOf(three.id);
+    expect(done.status).toBe('COMPLETED');
+    expect(done.stats).toMatchObject({
+      total: 5,
+      warning: 5,
+      logsInserted: 0,
+      logsAlreadyStored: 10,
+      logsRestored: 10,
+      logsSuperseded: 10,
+      logsLinked: 0,
+    });
+    expect(await audits('dtr.log_restored', three.id)).toHaveLength(10);
+    expect(await audits('dtr.log_superseded', three.id)).toHaveLength(10);
+    const [adj] = await q<{ n: number }>(
+      'SELECT count(*)::int AS n FROM attendance_adjustments WHERE ref_id = :id',
+      { id: three.id },
+    );
+    expect(adj!.n).toBe(20);
+    const [live] = await q<{ n: number; v1: number }>(
+      `SELECT count(*)::int AS n,
+         count(*) FILTER (WHERE to_char(l.logged_at AT TIME ZONE 'Asia/Manila', 'HH24:MI')
+           IN ('08:00', '17:00'))::int AS v1
+       FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
+       WHERE l.employee_no_raw = :no AND v.log_id IS NULL AND (l.raw->>'workDate') IN (:days)`,
+      { no, days },
+    );
+    expect(live).toEqual({ n: 10, v1: 10 });
+    const breaks = await q<{ minutes: number }>(
+      `SELECT minutes FROM attendance_declared_breaks WHERE employee_id = :id AND work_date IN (:days)`,
+      { id: employees[no], days },
+    );
+    expect(breaks.map((b) => b.minutes)).toEqual([60, 60, 60, 60, 60]);
+    await drainProcessing();
   });
 });

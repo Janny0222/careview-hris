@@ -2,6 +2,7 @@ import type { Readable } from 'node:stream';
 import { addDays, manilaToInstant } from '@careview/payroll-engine';
 import {
   DTR_FIELDS_BY_FORMAT,
+  DTR_SUMMARY_DEVICE_ID,
   DTR_PROFILE_KINDS,
   DTR_TEMPLATE_FILE_NAMES,
   type AuditAction,
@@ -45,7 +46,7 @@ import {
 } from '../../lib/spreadsheet/index.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { todayInManila } from '../../utils/dates.ts';
-import { attendanceRepository } from '../attendance/attendance.repository.ts';
+import { attendanceRepository, PROCESSING_STATUSES } from '../attendance/attendance.repository.ts';
 import { processService as defaultProcessService } from '../attendance/process.service.ts';
 import type { PreviewDay, ProcessService } from '../attendance/process.service.ts';
 import { enqueueProcessJobs } from '../attendance/recompute.ts';
@@ -59,7 +60,7 @@ import {
 } from '../employee-imports/imports.repository.ts';
 import { createFilesService, File, filesService, type FilesService } from '../files/index.ts';
 import { periodsService } from '../payroll-periods/index.ts';
-import { resolveShifts } from '../schedules/index.ts';
+import { resolveShifts, shiftKey } from '../schedules/index.ts';
 import { commitDtrChunk } from './commit-rows.ts';
 import {
   dtrImportsRepository,
@@ -453,7 +454,8 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
 
   /**
    * F15 / Decision 11: processing of every employee active for processing (F24) over the
-   * batch range, never-processed dates included, sent in `t` (jobs of 50 employees; a range is
+   * batch range (and every employee of its committed rows), never-processed dates included, sent
+   * in `t` (jobs of 50 employees; a range is
    * at most 31 days).
    */
   async function enqueueBatchProcessing(
@@ -462,8 +464,37 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
     actorId: string | null,
     t: Transaction,
   ): Promise<string[]> {
-    const ids = await attendanceRepository.employeesForRange(b.rangeStart, b.rangeEnd, t);
+    const active = await attendanceRepository.employeesForRange(b.rangeStart, b.rangeEnd, t);
+    // Plus every employee the batch wrote or linked logs for.
+    const matched = await repo.committedEmployees(b.id, t);
+    const ids = [...new Set([...active, ...matched])];
     return enqueueProcessJobs(ids, b.rangeStart, b.rangeEnd, reason, actorId, t);
+  }
+
+  /**
+   * Whether an employee was employed on a date as DTR validation rules it: active for processing
+   * (F24) that day, or, for a raw (Format A) log, the morning after an active day whose resolved
+   * shift is a workday crossing midnight (its OUT).
+   */
+  async function employmentCheck(ids: string[], from: string, to: string, t: Transaction) {
+    const status = await attendanceRepository.statusRows(ids, from, to, t);
+    const shifts = await resolveShifts(ids, from, to, t);
+    const active = new Set<string>(PROCESSING_STATUSES);
+    const activeOn = (id: string, d: string) =>
+      status.some(
+        (r) =>
+          r.employeeId === id &&
+          active.has(r.status) &&
+          r.validFrom <= d &&
+          (r.validTo === null || r.validTo >= d),
+      );
+    return (id: string, d: string, rawLog: boolean): boolean => {
+      if (activeOn(id, d)) return true;
+      if (!rawLog) return false;
+      const prev = addDays(d, -1);
+      const day = shifts.get(shiftKey(id, prev))?.day;
+      return activeOn(id, prev) && day?.isRestDay === false && day.crossesMidnight;
+    };
   }
 
   return {
@@ -1100,22 +1131,41 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
 
     /**
      * Links unmatched logs (every number, or `employeeNoRaw`) to the live employee whose number
-     * now matches: the only UPDATE raw logs allow. A log on a locked date (its Format B work
-     * date, else its own date) stays unmatched (`skippedLocked`). A relinked summary day gets
+     * now matches: the only UPDATE raw logs allow, under the employees' advisory locks. A log on a
+     * locked date (its Format B work date, else its own date) stays unmatched (`skippedLocked`),
+     * and so does one dated before the hire or after the separation (`skippedNotEmployed`);
+     * both stay listed. A relinked summary day gets
      * its declared break when it has none. One `dtr.relinked` audit entry per employee; then
      * processing of those employees over the range of each batch their logs came from, as the
      * import would have done had they existed (F15), sent in the same transaction.
      */
     async relink(actorId: string, input: RelinkLogsInput, meta: RequestMeta) {
       return sequelize.transaction(async (t) => {
-        const candidates = await repo.relinkCandidates(input.employeeNoRaw ?? null, t);
+        const no = input.employeeNoRaw ?? null;
+        // Employee advisory locks before the log row locks, the order a commit chunk takes them
+        // (it links logs too); an employee who appears in between is left for the next relink.
+        const seen = await repo.relinkCandidates(no, t, false);
+        const employeeIds = [...new Set(seen.map((c) => c.employeeId))].sort();
+        await attendanceRepository.lockEmployees(employeeIds, t);
+        const lockedIds = new Set(employeeIds);
+        const candidates = (await repo.relinkCandidates(no, t)).filter((c) =>
+          lockedIds.has(c.employeeId),
+        );
         const dateOf = (c: RelinkCandidate) => c.raw?.workDate ?? c.date;
         const dates = candidates.map(dateOf).sort();
         const locked =
           dates.length > 0
             ? await periodsService.lockedDates(dates[0]!, dates.at(-1)!, t)
             : new Set<string>();
-        const open = candidates.filter((c) => !locked.has(dateOf(c)));
+        const unlocked = candidates.filter((c) => !locked.has(dateOf(c)));
+        const employed =
+          dates.length > 0
+            ? await employmentCheck(employeeIds, addDays(dates[0]!, -1), dates.at(-1)!, t)
+            : () => false;
+        // A date before the hire or after the separation (as validation rules it): not linked.
+        const open = unlocked.filter((c) =>
+          employed(c.employeeId, dateOf(c), c.deviceId !== DTR_SUMMARY_DEVICE_ID),
+        );
         const linked = await repo.linkLogs(
           open.map((c) => ({ id: c.id, employeeId: c.employeeId })),
           t,
@@ -1135,7 +1185,7 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
             });
           }
         }
-        await repo.insertMissingBreaks([...breaks.values()], t);
+        const declared = await repo.insertMissingBreaks([...breaks.values()], t);
 
         const byEmployee = new Map<string, RelinkCandidate[]>();
         for (const c of open)
@@ -1149,6 +1199,9 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
               from: days[0],
               to: days.at(-1),
               batchIds: [...new Set(logs.flatMap((l) => (l.batchId ? [l.batchId] : [])))].sort(),
+              breaksDeclared: declared
+                .filter((b) => b.employeeId === employeeId)
+                .map((b) => ({ workDate: b.workDate, minutes: b.minutes })),
             },
           });
         }
@@ -1183,7 +1236,8 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
         }
         return {
           linked,
-          skippedLocked: candidates.length - open.length,
+          skippedLocked: candidates.length - unlocked.length,
+          skippedNotEmployed: unlocked.length - open.length,
           employees: [...byEmployee].map(([employeeId, logs]) => ({
             employeeId,
             employeeNo: logs[0]!.employeeNo,

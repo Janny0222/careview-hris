@@ -637,9 +637,9 @@ export const dtrImportsRepository = {
   },
 
   /**
-   * The batch's final stats: row counts recounted from the staged rows, `inserted` the logs this
-   * batch stored and `alreadyImported` the other logs of its committed rows (their key was
-   * already stored). Exact after any number of retries.
+   * The batch's final stats: the row counts recounted from the staged rows (same meanings as at
+   * validation), and the log counts of the commit, all read from what is stored (adjustment rows
+   * carry the batch id in `ref_id`), so exact after any number of retries.
    */
   async commitStats(batchId: string, transaction: Transaction): Promise<DtrImportStats> {
     const [row] = await sequelize.query<DtrImportStats & { attempted: number }>(
@@ -650,14 +650,25 @@ export const dtrImportsRepository = {
          count(*) FILTER (WHERE status = 'DUPLICATE')::int AS duplicate,
          count(*) FILTER (WHERE issues @> '[{"code": "UNKNOWN_EMPLOYEE"}]'::jsonb)::int
            AS "unknownEmployee",
+         count(*) FILTER (WHERE issues @> '[{"code": "ALREADY_IMPORTED"}]'::jsonb)::int
+           AS "alreadyImported",
          COALESCE(sum(jsonb_array_length(payload->'logs'))
            FILTER (WHERE committed_at IS NOT NULL AND ${COMMITTABLE}), 0)::int AS attempted,
-         (SELECT count(*)::int FROM raw_attendance_logs WHERE batch_id = :batchId) AS inserted
+         (SELECT count(*)::int FROM raw_attendance_logs WHERE batch_id = :batchId)
+           AS "logsInserted",
+         (SELECT count(*)::int FROM attendance_adjustments
+           WHERE ref_id = :batchId AND field = 'log_link') AS "logsLinked",
+         (SELECT count(*)::int FROM attendance_adjustments
+           WHERE ref_id = :batchId AND field = 'log_void' AND new_value->>'voided' = 'true')
+           AS "logsSuperseded",
+         (SELECT count(*)::int FROM attendance_adjustments
+           WHERE ref_id = :batchId AND field = 'log_void' AND new_value->>'voided' = 'false')
+           AS "logsRestored"
        FROM attendance_import_rows WHERE batch_id = :batchId`,
       { replacements: { batchId }, type: QueryTypes.SELECT, transaction },
     );
     const { attempted, ...counts } = row!;
-    return { ...counts, alreadyImported: attempted - counts.inserted! };
+    return { ...counts, logsAlreadyStored: attempted - counts.logsInserted! };
   },
 
   // ---- unmatched logs ----------------------------------------------------------------------------
@@ -705,9 +716,9 @@ export const dtrImportsRepository = {
 
   /**
    * Unmatched logs (optionally of one employee number) whose number matches a live employee
-   * now, locked for the relink.
+   * now, row-locked for the relink unless `lock` is false.
    */
-  relinkCandidates(employeeNoRaw: string | null, transaction: Transaction) {
+  relinkCandidates(employeeNoRaw: string | null, transaction: Transaction, lock = true) {
     return sequelize.query<RelinkCandidate>(
       `SELECT l.id, e.id AS "employeeId", e.employee_no AS "employeeNo", l.batch_id AS "batchId",
          to_char(l.logged_at AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD') AS date,
@@ -715,8 +726,7 @@ export const dtrImportsRepository = {
        FROM raw_attendance_logs l
        JOIN employees e ON e.employee_no = l.employee_no_raw AND e.archived_at IS NULL
        WHERE l.employee_id IS NULL ${employeeNoRaw !== null ? 'AND l.employee_no_raw = :no' : ''}
-       ORDER BY l.logged_at, l.id
-       FOR UPDATE OF l`,
+       ORDER BY l.logged_at, l.id${lock ? ' FOR UPDATE OF l' : ''}`,
       { replacements: { no: employeeNoRaw }, type: QueryTypes.SELECT, transaction },
     );
   },
@@ -744,16 +754,64 @@ export const dtrImportsRepository = {
   async insertMissingBreaks(
     breaks: { employeeId: string; workDate: string; minutes: number; batchId: string | null }[],
     transaction: Transaction,
-  ): Promise<void> {
-    if (breaks.length === 0) return;
-    await sequelize.query(
+  ): Promise<{ employeeId: string; workDate: string; minutes: number }[]> {
+    if (breaks.length === 0) return [];
+    return sequelize.query(
       `INSERT INTO attendance_declared_breaks (employee_id, work_date, minutes, batch_id)
        SELECT b."employeeId", b."workDate", b.minutes, b."batchId"
        FROM jsonb_to_recordset(CAST(:rows AS jsonb))
          AS b("employeeId" uuid, "workDate" date, minutes smallint, "batchId" uuid)
-       ON CONFLICT (employee_id, work_date) DO NOTHING`,
-      { replacements: { rows: JSON.stringify(breaks) }, transaction },
+       ON CONFLICT (employee_id, work_date) DO NOTHING
+       RETURNING employee_id AS "employeeId", to_char(work_date, 'YYYY-MM-DD') AS "workDate",
+         minutes`,
+      { replacements: { rows: JSON.stringify(breaks) }, type: QueryTypes.SELECT, transaction },
     );
+  },
+
+  /**
+   * Links stored logs with these idempotency keys that have no employee to the given employee
+   * (the permitted UPDATE, `employee_id` from NULL only). Returns the linked logs with the
+   * `sourceRow` of the key that matched.
+   */
+  async linkLogsByKey(
+    keys: DtrLogInsert[],
+    transaction: Transaction,
+  ): Promise<{ id: string; employeeId: string; sourceRow: number }[]> {
+    if (keys.length === 0) return [];
+    return sequelize.query(
+      `UPDATE raw_attendance_logs l SET employee_id = k."employeeId"
+       FROM jsonb_to_recordset(CAST(:keys AS jsonb)) AS k("employeeId" uuid, "employeeNo" text,
+         at text, type text, "deviceId" text, "sourceRow" integer)
+       WHERE l.employee_id IS NULL AND l.employee_no_raw = k."employeeNo"
+         AND l.logged_at = CAST(k.at || '+08:00' AS timestamptz)
+         AND l.log_type IS NOT DISTINCT FROM k.type AND l.device_id IS NOT DISTINCT FROM k."deviceId"
+       RETURNING l.id, k."employeeId", k."sourceRow"`,
+      { replacements: { keys: JSON.stringify(keys) }, type: QueryTypes.SELECT, transaction },
+    );
+  },
+
+  /** Of these log ids, the ones not voided now. */
+  async liveLogIds(ids: string[], transaction: Transaction): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const rows = await sequelize.query<{ id: string }>(
+      `SELECT l.id FROM raw_attendance_logs l
+       WHERE l.id IN (:ids)
+         AND NOT EXISTS (SELECT 1 FROM attendance_log_voids v WHERE v.log_id = l.id)
+       ORDER BY l.id`,
+      { replacements: { ids }, type: QueryTypes.SELECT, transaction },
+    );
+    return rows.map((r) => r.id);
+  },
+
+  /** Employees of the batch's committed matched rows (processed after the commit). */
+  async committedEmployees(batchId: string, transaction: Transaction): Promise<string[]> {
+    const rows = await sequelize.query<{ id: string }>(
+      `SELECT DISTINCT employee_id AS id FROM attendance_import_rows
+       WHERE batch_id = :batchId AND committed_at IS NOT NULL AND employee_id IS NOT NULL
+         AND status IN ('VALID', 'WARNING')`,
+      { replacements: { batchId }, type: QueryTypes.SELECT, transaction },
+    );
+    return rows.map((r) => r.id);
   },
 
   /** Range of each batch. */
