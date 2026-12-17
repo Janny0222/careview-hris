@@ -264,7 +264,7 @@ describe('GET audit logs (handler mounted by test)', () => {
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });
 
-  it('AUDIT_ACTIONS holds the 71 fixed action names', () => {
-    expect(AUDIT_ACTIONS).toHaveLength(71);
+  it('AUDIT_ACTIONS holds the 72 fixed action names', () => {
+    expect(AUDIT_ACTIONS).toHaveLength(72);
   });
 });

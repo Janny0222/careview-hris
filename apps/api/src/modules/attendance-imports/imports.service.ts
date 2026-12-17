@@ -37,6 +37,8 @@ import {
   SOURCE_MIME,
   type SheetRow,
   type SourceKind,
+  plusYears,
+  toBuffer,
 } from '../../lib/spreadsheet/index.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { todayInManila } from '../../utils/dates.ts';
@@ -56,6 +58,7 @@ import { periodsService } from '../payroll-periods/index.ts';
 import { resolveShifts } from '../schedules/index.ts';
 import {
   dtrImportsRepository,
+  logKey,
   type DtrBatchRow,
   type DtrImportsRepository,
   type DtrIssue,
@@ -140,20 +143,6 @@ export async function detectDtrFile(
       .slice(0, SAMPLE_ROWS)
       .map((r) => r.cells.map(cellToString)),
   };
-}
-
-async function toBuffer(stream: Readable): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks);
-}
-
-function plusYears(isoDate: string, years: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
-  const pad = (n: number) => String(n).padStart(2, '0');
-  // Feb 29 + n years where that year has none: Feb 28 (never a later date).
-  const last = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
-  return `${y + years}-${pad(m)}-${pad(Math.min(d, last))}`;
 }
 
 export interface DtrBatchDto {
@@ -249,17 +238,22 @@ export interface DtrPreview {
     employeeId: string;
     employeeNo: string;
     workDate: string;
-    status: string;
+    /** The engine's record status, or null for a day that gets no record (`reason` says why). */
+    status: string | null;
     flags: string[];
+    /** Set for a day processing cannot settle: NO_ACTIVE_POLICY or SCHEDULE_INVALID. */
+    reason?: string;
   }[];
 }
 
 /**
  * The calendar strip status of a previewed day: `rest`/`holiday`/`missing` without logs (a day
  * that gets no record at all is unscheduled, shown as rest); with logs, `complete` when the engine
- * says OK and `incomplete` when it needs review.
+ * says OK and `incomplete` when it needs review. A day processing cannot settle (no policy, a
+ * broken schedule) is `incomplete`.
  */
 export function stripStatus(day: PreviewDay): DtrPreviewDayStatus {
+  if (day.problem) return 'incomplete';
   const r = day.record;
   if (r === null) return 'rest';
   if (!day.hasLogs) {
@@ -270,11 +264,15 @@ export function stripStatus(day: PreviewDay): DtrPreviewDayStatus {
   return r.status === 'OK' ? 'complete' : 'incomplete';
 }
 
-/** A day with logs the engine could not settle, or settled by guessing the log types. */
+/**
+ * A day processing cannot settle (no policy, a broken schedule), or a day with logs the engine
+ * could not settle or settled by guessing the log types.
+ */
 const isAmbiguous = (day: PreviewDay) =>
-  day.hasLogs &&
-  day.record !== null &&
-  (day.record.status === 'PENDING_REVIEW' || day.record.flags.includes('INFERRED_TYPES'));
+  day.problem !== undefined ||
+  (day.hasLogs &&
+    day.record !== null &&
+    (day.record.status === 'PENDING_REVIEW' || day.record.flags.includes('INFERRED_TYPES')));
 
 export interface UploadedDtrFile {
   buffer: Buffer;
@@ -341,6 +339,21 @@ function statsOf(rows: ValidatedDtrRow[]): DtrImportStats {
 /** Manila midnight of `date` as an instant. */
 const midnight = (date: string) => manilaToInstant(`${date}T00:00:00`);
 
+/**
+ * DTR imports: upload, mapping, the validate job, the error report and the preview (Task 8).
+ *
+ * Contract for the commit (Task 9), per usable row (VALID or WARNING, matched, not
+ * ALREADY_IMPORTED), all in the batch's commit transaction:
+ * - insert `payload.logs` into raw_attendance_logs with batch_id, ON CONFLICT DO NOTHING on the
+ *   idempotency key (a stored key is never inserted twice);
+ * - void every id in `payload.supersedes` (attendance_log_voids, reason
+ *   `supersededReason(batchId)`, voided_by the confirming user);
+ * - for every id in `payload.restores` (a SUMMARY log an earlier batch voided as superseded, now
+ *   imported again): delete its attendance_log_voids row, write an attendance_adjustments row and
+ *   an audit entry `dtr.log_restored` (log id, the void reason removed, this batch id). Only voids
+ *   whose reason starts with SUPERSEDED_VOID_PREFIX are ever restored: a person's void stands;
+ * - Format B: upsert the declared break of the work date.
+ */
 export function createDtrImportsService(deps: DtrImportsDeps = {}) {
   const repo = deps.repo ?? dtrImportsRepository;
   const storage = deps.storage ?? defaultStorage;
@@ -788,37 +801,59 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
     },
 
     /**
-     * The calendar strip of a VALIDATED batch (doc 08 §8): for each matched employee and each
-     * date of the range on which they are active, the engine's verdict on stored logs plus this
-     * batch's usable logs (a SUMMARY_CHANGED row's superseded logs treated as voided, Format B
-     * breaks as declared), computed in memory by the attendance processing code. Nothing is
-     * written. `ambiguousDays` lists days with logs that need review or whose log types were
-     * inferred.
+     * The calendar strip of a VALIDATED batch (doc 08 §8): for each employee matched by a row the
+     * commit would not reject (VALID, WARNING, DUPLICATE; an employee whose rows are all
+     * ALREADY_IMPORTED or DUPLICATE is shown on their stored logs) and each date of the range on
+     * which they are active, the engine's verdict on stored logs plus this batch's usable logs,
+     * computed in memory by the attendance processing code. As the commit would: a log whose key
+     * is already stored is not added again, a SUMMARY_CHANGED row's `supersedes` are voided and
+     * its `restores` live, Format B breaks are as declared. Nothing is written. `ambiguousDays`
+     * lists days processing cannot settle (with a `reason`) and days with logs that need review
+     * or whose log types were inferred.
      */
     async preview(id: string): Promise<DtrPreview> {
       const batch = await getBatch(id);
       if (batch.status !== 'VALIDATED') {
         throw invalidState(`Only a VALIDATED batch can be previewed; this one is ${batch.status}`);
       }
-      const rows = await repo.usableRows(id);
-      const employeeIds = [...new Set(rows.map((r) => r.employeeId!))];
-      const extraLogs = rows.flatMap((r) =>
-        (r.payload as DtrRowPayload).logs.map((l, i) => ({
-          id: `import-row-${r.rowNo}-${i}`,
-          employeeId: r.employeeId!,
-          at: l.at,
-          type: l.type,
-          source: 'IMPORT' as const,
-          voided: false,
-        })),
+      const matched = await repo.matchedRows(id);
+      const rows = matched.filter(
+        (r) =>
+          (r.status === 'VALID' || r.status === 'WARNING') &&
+          !r.issues.some((i) => i.code === 'ALREADY_IMPORTED'),
       );
-      const voidLogIds = rows.flatMap((r) => (r.payload as DtrRowPayload).supersedes ?? []);
+      const employeeIds = [...new Set(matched.map((r) => r.employeeId!))];
+      const payloadOf = (r: { payload: unknown }) => r.payload as DtrRowPayload;
+      // Logs reach the day after the range end (Decision 16; a Format B overnight OUT).
+      const stored = await repo.existingLogKeys(
+        [...new Set(rows.map((r) => r.employeeNo!))],
+        midnight(batch.rangeStart),
+        midnight(addDays(batch.rangeEnd, 2)),
+      );
+      const extraLogs = rows.flatMap((r) =>
+        payloadOf(r).logs.flatMap((l, i) =>
+          stored.has(logKey(r.employeeNo!, l.at, l.type, l.deviceId))
+            ? []
+            : [
+                {
+                  id: `import-row-${r.rowNo}-${i}`,
+                  employeeId: r.employeeId!,
+                  at: l.at,
+                  type: l.type,
+                  source: 'IMPORT' as const,
+                  voided: false,
+                },
+              ],
+        ),
+      );
+      const voidLogIds = rows.flatMap((r) => payloadOf(r).supersedes ?? []);
+      const unvoidLogIds = rows.flatMap((r) => payloadOf(r).restores ?? []);
       const declaredBreaks =
         batch.format === 'B'
           ? rows.map((r) => ({
               employeeId: r.employeeId!,
-              workDate: (r.payload as DtrRowPayload).workDate!,
-              minutes: (r.payload as DtrRowPayload).breakMinutes,
+              workDate: payloadOf(r).workDate!,
+              minutes: payloadOf(r).breakMinutes,
             }))
           : [];
       const days = await processor.previewRange({
@@ -827,6 +862,7 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
         to: batch.rangeEnd,
         extraLogs,
         voidLogIds,
+        unvoidLogIds,
         declaredBreaks,
       });
       const labels = await repo.employeeLabels(employeeIds);
@@ -857,8 +893,9 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
               employeeId: e.id,
               employeeNo: e.employeeNo,
               workDate: d.workDate,
-              status: d.record!.status,
-              flags: d.record!.flags,
+              status: d.record?.status ?? null,
+              flags: d.record?.flags ?? [],
+              ...(d.problem && { reason: d.problem }),
             })),
         ),
       };

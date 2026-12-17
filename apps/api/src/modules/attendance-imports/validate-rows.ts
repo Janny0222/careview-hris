@@ -6,10 +6,12 @@ import { PROCESSING_STATUSES, type StatusRow } from '../attendance/attendance.re
 import { shiftKey } from '../schedules/resolve-shift.ts';
 import {
   logKey,
+  SUPERSEDED_VOID_PREFIX,
   type DtrIssue,
   type DtrLogPayload,
   type DtrRowIssueCode,
   type DtrRowPayload,
+  type StoredLogRef,
   type StoredSummaryLog,
 } from './imports.repository.ts';
 import {
@@ -43,10 +45,13 @@ export interface DtrValidationLookups {
   employeesByNo(nos: string[]): Promise<Map<string, { id: string; archived: boolean }>>;
   statusRows(ids: string[], from: string, to: string): Promise<StatusRow[]>;
   lockedDates(from: string, to: string): Promise<Set<string>>;
-  /** Resolved shifts keyed by `shiftKey(employeeId, date)` (Format B only). */
+  /**
+   * Resolved shifts keyed by `shiftKey(employeeId, date)`: Format B's overnight rule, and Format
+   * A's overnight tolerance on the day after an employee's last active day.
+   */
   shifts(ids: string[], from: string, to: string): Promise<Map<string, ShiftInstance>>;
-  /** Idempotency keys of stored logs whose Manila date is in `[from, to]`. */
-  existingLogKeys(nos: string[], from: string, to: string): Promise<Set<string>>;
+  /** Stored logs by idempotency key whose Manila date is in `[from, to]`, voided ones included. */
+  existingLogKeys(nos: string[], from: string, to: string): Promise<Map<string, StoredLogRef>>;
   /** Live stored SUMMARY logs whose Manila date is in `[from, to]` (Format B only). */
   summaryLogs(nos: string[], from: string, to: string): Promise<StoredSummaryLog[]>;
   /** Stored declared breaks of the work dates in `[from, to]` (Format B only). */
@@ -71,7 +76,8 @@ export interface DtrValidationContext {
 
 const MESSAGES: Record<DtrRowIssueCode, string> = {
   UNKNOWN_EMPLOYEE: 'Employee number not found in the masterlist',
-  EMPLOYEE_SEPARATED: 'The employee is not active on this date (separated or not yet hired)',
+  EMPLOYEE_SEPARATED:
+    'The employee is not active on this date (separated, archived or not yet hired)',
   INVALID_DATETIME: 'Not a valid date and time',
   AMBIGUOUS_DATE: 'The date could be month/day or day/month; choose the date format in the mapping',
   INVALID_TIME: 'Not a valid time',
@@ -90,23 +96,6 @@ const MESSAGES: Record<DtrRowIssueCode, string> = {
   REQUIRED: 'Required',
   INVALID_FORMAT: 'Invalid value',
   INVALID_DATE: 'Not a valid date',
-  INVALID_MONEY: 'Invalid amount',
-  INVALID_EMAIL: 'Invalid email',
-  INVALID_MOBILE: 'Invalid mobile number',
-  INVALID_GOV_ID: 'Invalid government ID',
-  AGE_OUT_OF_RANGE: 'Age out of range',
-  PATTERN_MISMATCH: 'Does not match the required pattern',
-  FORMULA_NO_VALUE: 'A formula without a saved value',
-  UNKNOWN_REFERENCE: 'Unknown reference',
-  AMBIGUOUS_REF: 'Ambiguous reference',
-  DUPLICATE_GOV_ID: 'Duplicate government ID',
-  DUPLICATE_EMAIL: 'Duplicate email',
-  EXISTS: 'Already exists',
-  NOT_FOUND: 'Not found',
-  SALARY_EFFECTIVE_DATE_REQUIRED: 'Salary effective date required',
-  SALARY_BEFORE_HIRE: 'Salary before hire date',
-  EFFECTIVE_DATE_CONFLICT: 'Effective date conflict',
-  SENSITIVE_SKIPPED: 'Sensitive change skipped',
 };
 
 const issue = (
@@ -208,17 +197,19 @@ const hasError = (issues: DtrIssue[]) => issues.some((i) => i.severity === 'ERRO
 
 /**
  * Validates every row of a DTR batch (doc 08 §6-7). Cell problems come from the Task 7
- * normalizers; then, per row: UNKNOWN_EMPLOYEE (no live employee with that number),
+ * normalizers; then, per row: UNKNOWN_EMPLOYEE (no employee with that number),
  * OUT_OF_RANGE (Format A: the log's Manila date outside `[start, end + 1]`, Decision 16; Format B:
  * the work date outside `[start, end]`), PERIOD_LOCKED (that date is in an APPROVED period),
- * EMPLOYEE_SEPARATED (not active for processing on that date; a Format A log is also accepted the
- * morning after an active day, for an overnight OUT), the Format B overnight rule
+ * EMPLOYEE_SEPARATED (an archived employee, or not active for processing on that date; a Format A
+ * log on the day after the last active day is accepted only when that last day's resolved shift is
+ * a workday crossing midnight, for its OUT), the Format B overnight rule
  * (Decision 14: Time Out before Time In is the next day only when that day's resolved shift
  * crosses midnight, else TIME_OUT_BEFORE_IN), DUPLICATE_IN_FILE (first kept; Format A: same
  * employee, timestamp and type; Format B: same employee and date), ALREADY_IMPORTED (every log
- * already stored, Decision 15) and SUMMARY_CHANGED (Format B day stored before with other times or
- * break, F12). Status: any ERROR is INVALID, else a repeat is DUPLICATE, else any WARNING is
- * WARNING, else VALID.
+ * already stored, Decision 15; a log voided by a person counts as stored) and SUMMARY_CHANGED
+ * (Format B day stored before with other times or break, F12, or whose logs an earlier import
+ * voided as superseded: `restores` lists them). Status: any ERROR is INVALID, else a repeat is
+ * DUPLICATE, else any WARNING is WARNING, else VALID.
  */
 export async function validateDtrRows(
   rows: DtrSourceRow[],
@@ -234,6 +225,7 @@ export async function validateDtrRows(
     const e = no === null ? undefined : employees.get(no);
     return e && !e.archived ? e.id : null;
   };
+  const archived = (no: string | null) => no !== null && employees.get(no)?.archived === true;
   const ids = [...new Set(nos.flatMap((no) => liveId(no) ?? []))];
   const knownNos = nos.filter((no) => liveId(no) !== null);
 
@@ -242,7 +234,7 @@ export async function validateDtrRows(
     lookups.statusRows(c, addDays(rangeStart, -1), windowEnd),
   );
   const locked = await lookups.lockedDates(rangeStart, windowEnd);
-  const existing = new Set(
+  const existing = new Map(
     await chunked(knownNos, async (c) => [
       ...(await lookups.existingLogKeys(c, rangeStart, addDays(rangeEnd, 1))),
     ]),
@@ -277,6 +269,27 @@ export async function validateDtrRows(
       (r) =>
         active.has(r.status) && r.validFrom <= date && (r.validTo === null || r.validTo >= date),
     );
+  // Format A: a log on a day the employee is not active, the day after an active one, is kept
+  // only for an overnight shift ending that morning; those employees' shifts are resolved here.
+  if (format === 'A') {
+    const tolerance = new Set<string>();
+    for (const d of drafts) {
+      const id = liveId(d.employeeNo);
+      if (id === null || d.date === null || d.date < rangeStart || d.date > windowEnd) continue;
+      if (!activeOn(id, d.date) && activeOn(id, addDays(d.date, -1))) tolerance.add(id);
+    }
+    shifts = new Map(
+      await chunked([...tolerance], async (c) => [
+        ...(await lookups.shifts(c, addDays(rangeStart, -1), rangeEnd)),
+      ]),
+    );
+  }
+  const overnightBefore = (employeeId: string, date: string) => {
+    const prev = addDays(date, -1);
+    const day = shifts.get(shiftKey(employeeId, prev))?.day;
+    return activeOn(employeeId, prev) && day?.isRestDay === false && day.crossesMidnight;
+  };
+
   const summariesByDay = new Map<string, StoredSummaryLog[]>();
   for (const s of summaries) {
     const key = `${s.employeeNo}|${s.workDate}`;
@@ -287,7 +300,9 @@ export async function validateDtrRows(
   return drafts.map((d): ValidatedDtrRow => {
     const issues = [...d.issues];
     const employeeId = liveId(d.employeeNo);
-    if (d.employeeNo !== null && employeeId === null) {
+    if (archived(d.employeeNo)) {
+      issues.push(issue('EMPLOYEE_SEPARATED', 'ERROR', 'employeeNo'));
+    } else if (d.employeeNo !== null && employeeId === null) {
       issues.push(issue('UNKNOWN_EMPLOYEE', 'ERROR', 'employeeNo'));
     }
     const dateField = format === 'A' ? 'timestamp' : 'date';
@@ -297,8 +312,7 @@ export async function validateDtrRows(
       if (locked.has(d.date)) issues.push(issue('PERIOD_LOCKED', 'ERROR', dateField));
       if (employeeId !== null) {
         const ok =
-          activeOn(employeeId, d.date) ||
-          (format === 'A' && activeOn(employeeId, addDays(d.date, -1)));
+          activeOn(employeeId, d.date) || (format === 'A' && overnightBefore(employeeId, d.date));
         if (!ok) issues.push(issue('EMPLOYEE_SEPARATED', 'ERROR', 'employeeNo'));
       }
     }
@@ -339,18 +353,28 @@ export async function validateDtrRows(
 
     if (!invalid && !duplicate && d.employeeNo !== null && employeeId !== null) {
       const no = d.employeeNo;
-      const keys = d.payload.logs.map((l) => logKey(no, l.at, l.type, l.deviceId));
-      const allStored = keys.length > 0 && keys.every((k) => existing.has(k));
+      const refs = d.payload.logs.map((l) => existing.get(logKey(no, l.at, l.type, l.deviceId)));
       if (format === 'A') {
-        if (allStored) issues.push(issue('ALREADY_IMPORTED', 'WARNING'));
+        if (refs.length > 0 && refs.every(Boolean))
+          issues.push(issue('ALREADY_IMPORTED', 'WARNING'));
       } else {
+        // A SUMMARY log an earlier import voided as superseded comes back; a person's void stands.
+        const restores = refs
+          .filter(
+            (r): r is StoredLogRef => r?.voidReason?.startsWith(SUPERSEDED_VOID_PREFIX) === true,
+          )
+          .filter((r) => r.deviceId === DTR_SUMMARY_DEVICE_ID)
+          .map((r) => r.id);
+        const allStored =
+          refs.length > 0 && refs.every((r) => r !== undefined && !restores.includes(r.id));
         const stored = summariesByDay.get(`${no}|${d.date}`) ?? [];
         const fresh = new Set(d.payload.logs.map((l) => `${l.at}|${l.type}`));
         const supersedes = stored.filter((s) => !fresh.has(`${s.at}|${s.type}`)).map((s) => s.id);
         const storedBreak = breaks.get(shiftKey(employeeId, d.date!)) ?? null;
         const breakChanged = stored.length > 0 && storedBreak !== d.payload.breakMinutes;
-        if (supersedes.length > 0 || (allStored && breakChanged)) {
+        if (supersedes.length > 0 || restores.length > 0 || (allStored && breakChanged)) {
           d.payload.supersedes = supersedes.sort();
+          if (restores.length > 0) d.payload.restores = restores.sort();
           issues.push(issue('SUMMARY_CHANGED', 'WARNING'));
         } else if (allStored) {
           issues.push(issue('ALREADY_IMPORTED', 'WARNING'));

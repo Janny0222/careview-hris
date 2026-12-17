@@ -1,17 +1,16 @@
 import type {
   DtrFormat,
   DtrImportStats,
-  DtrIssueCode,
   ImportBatchStatus,
-  ImportIssueCode,
   ImportRowStatus,
 } from '@careview/shared';
 import type { DtrColumnMapping, ImportDateFormat, ListDtrImportsQuery } from '@careview/validation';
 import { QueryTypes, type Transaction } from 'sequelize';
 import { sequelize } from '../../db/sequelize.ts';
 import { manilaLocal } from '../attendance/attendance.repository.ts';
+import type { DtrNormalizeIssueCode } from './parse/normalize-a.ts';
 
-export type DtrRowIssueCode = DtrIssueCode | ImportIssueCode;
+export type DtrRowIssueCode = DtrNormalizeIssueCode;
 
 export interface DtrIssue {
   code: DtrRowIssueCode;
@@ -30,7 +29,9 @@ export interface DtrLogPayload {
 /**
  * The normalized row (`attendance_import_rows.payload`). Format A: one log, no work date. Format
  * B: an IN and an OUT log (device `SUMMARY`), the work date, the declared break and, for a
- * SUMMARY_CHANGED row, the stored live SUMMARY logs of that day the commit voids (F12).
+ * SUMMARY_CHANGED row, `supersedes` (the stored live SUMMARY logs of that day the commit voids,
+ * F12) and `restores` (stored SUMMARY logs with the row's own keys that an earlier import voided
+ * as superseded; the commit un-voids them, see {@link SUPERSEDED_VOID_PREFIX}).
  */
 export interface DtrRowPayload {
   logs: DtrLogPayload[];
@@ -38,6 +39,22 @@ export interface DtrRowPayload {
   breakMinutes: number | null;
   remarks?: string | null;
   supersedes?: string[];
+  restores?: string[];
+}
+
+/**
+ * The void reason a DTR commit writes for a log it supersedes: this prefix and the batch id
+ * (`supersededReason`). Only voids with this reason are undone when a later import brings the
+ * same log back; a void entered by a person (any other reason) always stands.
+ */
+export const SUPERSEDED_VOID_PREFIX = 'superseded by batch ';
+export const supersededReason = (batchId: string) => `${SUPERSEDED_VOID_PREFIX}${batchId}`;
+
+/** A stored log found by its idempotency key: its id and, when voided, the void reason. */
+export interface StoredLogRef {
+  id: string;
+  deviceId: string | null;
+  voidReason: string | null;
 }
 
 export interface DtrBatchRow {
@@ -339,6 +356,20 @@ export const dtrImportsRepository = {
   },
 
   /**
+   * Rows matched to an employee that a commit would not reject: VALID, WARNING (ALREADY_IMPORTED
+   * included) and DUPLICATE. The preview lists their employees; only usable rows add logs.
+   */
+  matchedRows(batchId: string): Promise<DtrStoredRow[]> {
+    return sequelize.query<DtrStoredRow>(
+      `SELECT ${ROW_COLS} FROM attendance_import_rows
+       WHERE batch_id = :batchId AND status IN ('VALID', 'WARNING', 'DUPLICATE')
+         AND employee_id IS NOT NULL
+       ORDER BY row_no`,
+      { replacements: { batchId }, type: QueryTypes.SELECT },
+    );
+  },
+
+  /**
    * VALID and WARNING rows matched to an employee, except ALREADY_IMPORTED ones: the rows whose
    * logs a commit would add.
    */
@@ -353,26 +384,39 @@ export const dtrImportsRepository = {
   },
 
   /**
-   * Idempotency keys ({@link logKey}, Manila wall time) of the stored logs of these
-   * employee numbers in `[fromTs, toTs)`, voided ones included (the unique key covers them).
+   * The stored logs of these employee numbers in `[fromTs, toTs)` by idempotency key
+   * ({@link logKey}, Manila wall time), voided ones included (the unique key covers them) with
+   * their void reason.
    */
-  async existingLogKeys(nos: string[], fromTs: string, toTs: string): Promise<Set<string>> {
-    const out = new Set<string>();
+  async existingLogKeys(
+    nos: string[],
+    fromTs: string,
+    toTs: string,
+  ): Promise<Map<string, StoredLogRef>> {
+    const out = new Map<string, StoredLogRef>();
     if (nos.length === 0) return out;
     const rows = await sequelize.query<{
+      id: string;
       no: string;
       at: string;
       type: string | null;
       deviceId: string | null;
+      voidReason: string | null;
     }>(
-      `SELECT employee_no_raw AS no, ${manilaLocal('logged_at')} AS at, log_type AS type,
-         device_id AS "deviceId"
-       FROM raw_attendance_logs
-       WHERE employee_no_raw IN (:nos) AND logged_at >= CAST(:fromTs AS timestamptz)
-         AND logged_at < CAST(:toTs AS timestamptz)`,
+      `SELECT l.id, l.employee_no_raw AS no, ${manilaLocal('l.logged_at')} AS at,
+         l.log_type AS type, l.device_id AS "deviceId", v.reason AS "voidReason"
+       FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
+       WHERE l.employee_no_raw IN (:nos) AND l.logged_at >= CAST(:fromTs AS timestamptz)
+         AND l.logged_at < CAST(:toTs AS timestamptz)`,
       { replacements: { nos, fromTs, toTs }, type: QueryTypes.SELECT },
     );
-    for (const r of rows) out.add(logKey(r.no, r.at, r.type, r.deviceId));
+    for (const r of rows) {
+      out.set(logKey(r.no, r.at, r.type, r.deviceId), {
+        id: r.id,
+        deviceId: r.deviceId,
+        voidReason: r.voidReason,
+      });
+    }
     return out;
   },
 

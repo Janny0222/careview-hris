@@ -1272,7 +1272,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     docs: {
       summary: 'Calendar strip of a validated batch: complete, incomplete, missing, rest, holiday',
       description:
-        "For each matched employee and each date of the range on which they are active: the attendance engine run in memory on stored logs plus this batch's usable logs (nothing is written). ambiguousDays lists days with logs that need review or whose log types were inferred. 409 INVALID_STATE unless VALIDATED.",
+        "For each employee matched by a VALID, WARNING or DUPLICATE row and each date of the range on which they are active: the attendance engine run in memory on stored logs plus this batch's usable logs, with superseded logs voided and restored ones live (nothing is written). ambiguousDays lists days processing cannot settle (reason NO_ACTIVE_POLICY or SCHEDULE_INVALID) and days with logs that need review or whose log types were inferred. 409 INVALID_STATE unless VALIDATED.",
       params: idParam,
     },
   },

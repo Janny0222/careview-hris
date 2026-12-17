@@ -154,16 +154,23 @@ export interface PreviewRangeInput {
   extraLogs?: EngineLogRow[];
   /** Stored logs treated as voided. */
   voidLogIds?: string[];
+  /** Stored voided logs treated as live (a void the import would undo). */
+  unvoidLogIds?: string[];
   /** Declared breaks that replace the stored ones of their day (null: no declared break). */
   declaredBreaks?: { employeeId: string; workDate: string; minutes: number | null }[];
 }
 
-/** A day `previewRange` computed; `record` is null for an active day that gets no record. */
+/**
+ * A day `previewRange` computed; `record` is null for an active day that gets no record.
+ * `problem` names a day processing cannot settle: no attendance policy in force (no record), or
+ * the employee's stored schedule could not be resolved (a record flagged with the error).
+ */
 export interface PreviewDay {
   employeeId: string;
   workDate: string;
   hasLogs: boolean;
   record: RecordWrite | null;
+  problem?: 'NO_ACTIVE_POLICY' | 'SCHEDULE_INVALID';
 }
 
 export function createProcessService(
@@ -505,7 +512,8 @@ export function createProcessService(
    * `voidLogIds` voided and `declaredBreaks` declared, without writing or locking anything (the
    * DTR import preview). Locked dates and approved records are computed like any other day.
    * Days on which an employee is not active for processing are absent; an active day that would
-   * get no record (unscheduled, no logs) is `record: null`.
+   * get no record (unscheduled, no logs) is `record: null`, and so is one with no policy in force
+   * (`problem` set).
    */
   async function previewRange(input: PreviewRangeInput): Promise<PreviewDay[]> {
     const { from, to } = input;
@@ -513,13 +521,20 @@ export function createProcessService(
     const ids = [...new Set(input.employeeIds.map((id) => id.toLowerCase()))].sort();
     const dates = dateRange(from, to);
     const voids = new Set(input.voidLogIds ?? []);
+    const unvoids = new Set(input.unvoidLogIds ?? []);
     const days: PreviewDay[] = [];
     for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
       const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
       const inChunk = new Set(chunk);
       const data = await loadChunk(chunk, from, to);
       data.logs = [
-        ...data.logs.map((l) => (voids.has(l.id) ? { ...l, voided: true } : l)),
+        ...data.logs.map((l) =>
+          voids.has(l.id)
+            ? { ...l, voided: true }
+            : unvoids.has(l.id)
+              ? { ...l, voided: false }
+              : l,
+        ),
         ...(input.extraLogs ?? []).filter((l) => inChunk.has(l.employeeId)),
       ];
       const declared = (input.declaredBreaks ?? []).filter((b) => inChunk.has(b.employeeId));
@@ -529,23 +544,27 @@ export function createProcessService(
         ...declared.flatMap((b) => (b.minutes === null ? [] : [{ ...b, minutes: b.minutes }])),
       ];
       const out = computeChunk(data, chunk, dates, false);
+      const scheduleInvalid = new Set(
+        out.errors.filter((e) => e.code === 'SCHEDULE_INVALID').map((e) => e.employeeId),
+      );
       for (const d of out.days) {
         days.push({
           employeeId: d.employeeId,
           workDate: d.workDate,
           hasLogs: d.hasLiveLogs,
           record: d.write,
+          ...(scheduleInvalid.has(d.employeeId) && { problem: 'SCHEDULE_INVALID' as const }),
         });
       }
       for (const s of out.skipped) {
-        if (s.reason === 'NO_RECORD') {
-          days.push({
-            employeeId: s.employeeId,
-            workDate: s.workDate,
-            hasLogs: false,
-            record: null,
-          });
-        }
+        if (s.reason === 'INACTIVE') continue;
+        days.push({
+          employeeId: s.employeeId,
+          workDate: s.workDate,
+          hasLogs: false,
+          record: null,
+          ...(s.reason === 'NO_POLICY' && { problem: 'NO_ACTIVE_POLICY' as const }),
+        });
       }
     }
     return days;

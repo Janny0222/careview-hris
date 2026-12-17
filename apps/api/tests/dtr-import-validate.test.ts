@@ -44,6 +44,9 @@ let app: Express;
 let hr: Actor;
 /** Employee ids by employee number. */
 const employees: Record<string, string> = {};
+let fx: Awaited<ReturnType<typeof createOrgFixture>>;
+let daySchedule: string;
+let nightSchedule: string;
 
 interface RowJson {
   rowNo: number;
@@ -56,6 +59,7 @@ interface RowJson {
     workDate: string | null;
     breakMinutes: number | null;
     supersedes?: string[];
+    restores?: string[];
   };
 }
 
@@ -148,10 +152,12 @@ beforeAll(async () => {
   await getBoss().deleteAllJobs(QUEUES.dtrImport);
   app = createApp({ storage: env.storage });
   hr = await actorWith(['SUPER_ADMIN']);
-  const fx = await createOrgFixture();
+  fx = await createOrgFixture();
   // The contract's schedules: Mon-Fri 08:00-17:00 (break 12:00) and 22:00-07:00 (break 02:00).
   const day = await createSchedule(app, hr);
   const night = await createSchedule(app, hr, '22:00', '07:00', '02:00');
+  daySchedule = day;
+  nightSchedule = night;
   for (const e of DTR_FIXTURE_EMPLOYEES) {
     const id = await hireEmployee(fx, e.employeeNo, { from: '2026-01-01' });
     employees[e.employeeNo] = id;
@@ -677,5 +683,225 @@ describe('DTR import: mapping profiles', () => {
     const res = await call(app, hr, 'GET', `${BASE}/${batch.id}/preview`);
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INVALID_STATE');
+  });
+});
+
+/** A one-sheet workbook ("Logs", header on row 1) of synthetic rows. */
+async function workbook(headers: string[], rows: (string | number)[][]): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('Logs');
+  ws.addRow(headers);
+  for (const r of rows) ws.addRow(r);
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+const A_HEADERS = ['Employee Number', 'Timestamp', 'Log Type'];
+const B_HEADERS = ['Employee Number', 'Date', 'Time In', 'Time Out', 'Break Minutes'];
+
+async function validateSmall(format: 'A' | 'B', rows: (string | number)[][]) {
+  const file = await workbook(format === 'A' ? A_HEADERS : B_HEADERS, rows);
+  const { batch } = await uploadOk(file, format);
+  await mapAndValidate(batch.id, 'Logs', 1);
+  const staged = [...(await allRows(batch.id)).values()].sort((a, b) => a.rowNo - b.rowNo);
+  return {
+    batchId: batch.id,
+    staged,
+    stats: (await batchOf(batch.id)).stats as typeof DTR_A_STATS,
+  };
+}
+
+/** Ends ACTIVE the day before `from` and starts `status` on it. */
+async function separate(id: string, from: string, status = 'RESIGNED') {
+  await testSequelize.query(
+    `UPDATE employee_status_history SET valid_to = CAST(:from AS date) - 1 WHERE employee_id = :id`,
+    { replacements: { id, from } },
+  );
+  await testSequelize.query(
+    `INSERT INTO employee_status_history (employee_id, valid_from, status) VALUES (:id, :from, :status)`,
+    { replacements: { id, from, status } },
+  );
+}
+
+/** A stored SUMMARY log of a Format B day (Manila wall time); returns its id. */
+async function storeSummary(no: string, workDate: string, at: string, type: 'IN' | 'OUT') {
+  const [r] = await testSequelize.query(
+    `INSERT INTO raw_attendance_logs (source, employee_id, employee_no_raw, logged_at, log_type,
+       device_id, raw)
+     VALUES ('IMPORT', :id, :no, CAST(:at AS timestamptz), :type, 'SUMMARY', CAST(:raw AS jsonb))
+     RETURNING id`,
+    {
+      replacements: {
+        id: employees[no],
+        no,
+        at: `${at}+08:00`,
+        type,
+        raw: JSON.stringify({ workDate }),
+      },
+    },
+  );
+  return (r as { id: string }[])[0]!.id;
+}
+
+async function voidLog(logId: string, reason: string) {
+  await testSequelize.query(
+    `INSERT INTO attendance_log_voids (log_id, reason, voided_by) VALUES (:logId, :reason, :by)`,
+    { replacements: { logId, reason, by: hr.id } },
+  );
+}
+
+describe('DTR import: separation, archived employees, re-imports (fix round 1)', () => {
+  beforeAll(async () => {
+    // 0911: night shift, last active Mon 2026-12-07. 0913: night shift, last active Sun 12-06 (a
+    // rest day). 0912: archived. All synthetic.
+    const n911 = await hireEmployee(fx, '0911', { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', n911, nightSchedule);
+    await separate(n911, '2026-12-08');
+    const n913 = await hireEmployee(fx, '0913', { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', n913, nightSchedule);
+    await separate(n913, '2026-12-07');
+    const n912 = await hireEmployee(fx, '0912', { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', n912, daySchedule);
+    await testSequelize.query('UPDATE employees SET archived_at = now() WHERE id = :id', {
+      replacements: { id: n912 },
+    });
+    Object.assign(employees, { '0911': n911, '0912': n912, '0913': n913 });
+  });
+
+  afterEach(async () => {
+    await testSequelize.query(
+      'TRUNCATE attendance_log_voids, raw_attendance_logs, attendance_declared_breaks',
+    );
+  });
+
+  it('Format A: the morning after the last day is kept only after an overnight workday', async () => {
+    const { staged } = await validateSmall('A', [
+      ['0911', '2026-12-07 21:58:00', 'IN'],
+      // Last active day 12-07 is a night workday crossing midnight: its OUT is kept.
+      ['0911', '2026-12-08 07:02:00', 'OUT'],
+      // Day shift, last active Wed 12-09: nothing on 12-10 is kept.
+      ['0906', '2026-12-10 07:55:00', 'IN'],
+      // Night shift, but the last active day (Sun 12-06) is a rest day.
+      ['0913', '2026-12-07 07:00:00', 'OUT'],
+      // Two days after the last active day: never.
+      ['0911', '2026-12-09 07:00:00', 'OUT'],
+    ]);
+    expect(staged.map((r) => [r.employeeNo, r.status, codes(r)])).toEqual([
+      ['0911', 'VALID', []],
+      ['0911', 'VALID', []],
+      ['0906', 'INVALID', ['EMPLOYEE_SEPARATED']],
+      ['0913', 'INVALID', ['EMPLOYEE_SEPARATED']],
+      ['0911', 'INVALID', ['EMPLOYEE_SEPARATED']],
+    ]);
+  });
+
+  it('Format B: a separated work date and an archived employee are EMPLOYEE_SEPARATED', async () => {
+    const { staged, stats } = await validateSmall('B', [
+      ['0906', '2026-12-09', '08:00', '17:00', 60],
+      ['0906', '2026-12-10', '08:00', '17:00', 60],
+      ['0912', '2026-12-02', '08:00', '17:00', 60],
+    ]);
+    expect(staged.map((r) => [r.employeeNo, r.status, codes(r)])).toEqual([
+      ['0906', 'VALID', []],
+      ['0906', 'INVALID', ['EMPLOYEE_SEPARATED']],
+      ['0912', 'INVALID', ['EMPLOYEE_SEPARATED']],
+    ]);
+    // Archived is not unknown: it exists, so it is not counted as an unknown employee.
+    expect(staged[2]!.employeeId).toBeNull();
+    expect(stats.unknownEmployee).toBe(0);
+  });
+
+  it('Format B: a changed break alone is SUMMARY_CHANGED with nothing superseded', async () => {
+    await storeSummary('0901', '2026-12-02', '2026-12-02T08:00:00', 'IN');
+    await storeSummary('0901', '2026-12-02', '2026-12-02T17:00:00', 'OUT');
+    await testSequelize.query(
+      `INSERT INTO attendance_declared_breaks (employee_id, work_date, minutes)
+       VALUES (:id, '2026-12-02', 60)`,
+      { replacements: { id: employees['0901'] } },
+    );
+    const { staged } = await validateSmall('B', [
+      ['0901', '2026-12-02', '08:00', '17:00', 30],
+      ['0901', '2026-12-03', '08:00', '17:00', 60],
+    ]);
+    expect(staged[0]).toMatchObject({
+      status: 'WARNING',
+      issues: [{ code: 'SUMMARY_CHANGED' }],
+      payload: { supersedes: [], breakMinutes: 30 },
+    });
+    expect(staged[0]!.payload.restores).toBeUndefined();
+    expect(staged[1]).toMatchObject({ status: 'VALID', issues: [] });
+  });
+
+  let restoreBatch: string;
+
+  it('v1 -> v2 -> v1: the superseded v1 logs are restored and the day previews complete; a person-voided log is not', async () => {
+    // 0902 12-03: v1 08:00-17:00 imported, then v2 09:30-18:00 superseded it.
+    const v1In = await storeSummary('0902', '2026-12-03', '2026-12-03T08:00:00', 'IN');
+    const v1Out = await storeSummary('0902', '2026-12-03', '2026-12-03T17:00:00', 'OUT');
+    const earlier = '00000000-0000-7000-8000-000000000001';
+    await voidLog(v1In, `superseded by batch ${earlier}`);
+    await voidLog(v1Out, `superseded by batch ${earlier}`);
+    const v2In = await storeSummary('0902', '2026-12-03', '2026-12-03T09:30:00', 'IN');
+    const v2Out = await storeSummary('0902', '2026-12-03', '2026-12-03T18:00:00', 'OUT');
+    // 0903 12-04: imported once, then voided by a person.
+    const hIn = await storeSummary('0903', '2026-12-04', '2026-12-04T08:00:00', 'IN');
+    const hOut = await storeSummary('0903', '2026-12-04', '2026-12-04T17:00:00', 'OUT');
+    await voidLog(hIn, 'Entered in error');
+    await voidLog(hOut, 'Entered in error');
+
+    const { batchId, staged, stats } = await validateSmall('B', [
+      ['0902', '2026-12-03', '08:00', '17:00', 60],
+      ['0903', '2026-12-04', '08:00', '17:00', 60],
+    ]);
+    restoreBatch = batchId;
+    expect(staged[0]).toMatchObject({
+      status: 'WARNING',
+      issues: [{ code: 'SUMMARY_CHANGED' }],
+      payload: { supersedes: [v2In, v2Out].sort(), restores: [v1In, v1Out].sort() },
+    });
+    expect(staged[1]).toMatchObject({
+      status: 'WARNING',
+      issues: [{ code: 'ALREADY_IMPORTED' }],
+    });
+    expect(staged[1]!.payload.restores).toBeUndefined();
+    expect(stats).toMatchObject({ warning: 2, alreadyImported: 1 });
+
+    const res = await call(app, hr, 'GET', `${BASE}/${batchId}/preview`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    type Emp = { employeeNo: string; days: { date: string; status: string; flags: string[] }[] };
+    const day = (no: string, date: string) =>
+      (res.body.employees as Emp[])
+        .find((e) => e.employeeNo === no)
+        ?.days.find((d) => d.date === date);
+    // v1 live again, v2 voided: on time, a full day.
+    expect(day('0902', '2026-12-03')).toMatchObject({ status: 'complete' });
+    expect(day('0902', '2026-12-03')!.flags).not.toContain('LATE');
+    // 0903's only row is ALREADY_IMPORTED: still listed, on its stored logs, still voided.
+    expect(day('0903', '2026-12-04')).toMatchObject({ status: 'missing' });
+    expect(await count('SELECT count(*)::int AS n FROM attendance_log_voids')).toBe(4);
+  });
+
+  it('preview: days with no policy in force are ambiguous with a reason, not dropped', async () => {
+    await testSequelize.query(
+      `UPDATE attendance_policies SET valid_to = '2026-12-13' WHERE valid_to IS NULL`,
+    );
+    try {
+      const res = await call(app, hr, 'GET', `${BASE}/${restoreBatch}/preview`);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      type Emp = { employeeNo: string; days: { date: string; status: string }[] };
+      const days = (res.body.employees as Emp[]).find((e) => e.employeeNo === '0902')!.days;
+      expect(days.map((d) => d.date)).toContain('2026-12-15');
+      expect(days.find((d) => d.date === '2026-12-14')!.status).toBe('incomplete');
+      const noPolicy = (
+        res.body.ambiguousDays as { employeeNo: string; workDate: string; reason?: string }[]
+      ).filter((d) => d.reason === 'NO_ACTIVE_POLICY');
+      expect(noPolicy.map((d) => `${d.employeeNo} ${d.workDate}`)).toEqual([
+        '0902 2026-12-14',
+        '0902 2026-12-15',
+        '0903 2026-12-14',
+        '0903 2026-12-15',
+      ]);
+    } finally {
+      await resetAttendanceConfig();
+    }
   });
 });

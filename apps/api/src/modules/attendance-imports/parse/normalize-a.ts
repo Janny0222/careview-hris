@@ -8,7 +8,9 @@ import {
   type LocalDateTime,
 } from '../../../lib/spreadsheet/index.ts';
 
-export type DtrNormalizeIssueCode = DtrIssueCode | ImportIssueCode;
+/** The codes a DTR row can carry: the DTR codes plus the cell checks shared with the employee import. */
+export type DtrNormalizeIssueCode =
+  DtrIssueCode | Extract<ImportIssueCode, 'REQUIRED' | 'INVALID_FORMAT' | 'INVALID_DATE'>;
 
 export interface DtrNormalizeIssue {
   code: DtrNormalizeIssueCode;

@@ -1,5 +1,3 @@
-import { pipeline } from 'node:stream/promises';
-import type { Readable } from 'node:stream';
 import {
   cancelImportSchema,
   createMappingProfileSchema,
@@ -11,8 +9,8 @@ import {
   listDtrImportsQuerySchema,
   uuidSchema,
 } from '@careview/validation';
-import type { Request, RequestHandler, Response } from 'express';
-import { XLSX_MIME } from '../../lib/spreadsheet/index.ts';
+import type { Request, RequestHandler } from 'express';
+import { sendXlsx } from '../../lib/spreadsheet/index.ts';
 import { getAuditContext } from '../../middleware/audit-context.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { parseOrThrow } from '../../utils/validate.ts';
@@ -30,24 +28,6 @@ function actorId(req: Request): string {
 }
 
 const idOf = (req: Request) => parseOrThrow(uuidSchema, req.params.id);
-
-async function sendXlsx(res: Response, body: Readable | Buffer, fileName: string): Promise<void> {
-  res.status(200);
-  res.setHeader('Content-Type', XLSX_MIME);
-  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (Buffer.isBuffer(body)) {
-    res.end(body);
-    return;
-  }
-  try {
-    await pipeline(body, res);
-  } catch {
-    // Headers are already out: all that is left is to cut the connection.
-    res.destroy();
-  }
-}
 
 export function dtrImportsController(service: DtrImportsService) {
   const template: RequestHandler = async (req, res) => {

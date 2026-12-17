@@ -70,5 +70,7 @@ export const AUDIT_ACTIONS = [
   'dtr.failed',
   'dtr.cancelled',
   'dtr.error_report.downloaded',
+  /** Task 9 commit: a SUMMARY log an earlier import voided as superseded is live again. */
+  'dtr.log_restored',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

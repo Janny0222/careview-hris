@@ -65,6 +65,8 @@ import {
   type HeaderDetection,
   type SheetRow,
   type SourceKind,
+  plusYears,
+  toBuffer,
 } from '../../lib/spreadsheet/index.ts';
 import { buildTemplate } from './parse/template.ts';
 import { validateRows, type RowPayload, type SourceRow } from './validate-rows.ts';
@@ -146,17 +148,6 @@ export async function detectFile(
       .slice(0, SAMPLE_ROWS)
       .map((r) => r.cells.map(cellToString)),
   };
-}
-
-async function toBuffer(stream: Readable): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks);
-}
-
-function plusYears(isoDate: string, years: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
-  return new Date(Date.UTC(y + years, m - 1, d)).toISOString().slice(0, 10);
 }
 
 export interface BatchDto {
