@@ -77,6 +77,14 @@ const DiscrepanciesPage = lazyPage(
   () => import('@/features/attendance/DiscrepanciesPage'),
   'DiscrepanciesPage',
 );
+const CorrectionsInbox = lazyPage(
+  () => import('@/features/attendance/CorrectionsInbox'),
+  'CorrectionsInbox',
+);
+const MyAttendancePage = lazyPage(
+  () => import('@/features/me/MyAttendancePage'),
+  'MyAttendancePage',
+);
 const UnmatchedLogsPage = lazyPage(
   () => import('@/features/attendance/UnmatchedLogsPage'),
   'UnmatchedLogsPage',
@@ -215,6 +223,14 @@ const pages: RouteObject[] = [
             ),
           },
           {
+            path: '/attendance/corrections',
+            element: (
+              <RequirePermission permission="attendance:correction:approve">
+                {inShell(<CorrectionsInbox />)}
+              </RequirePermission>
+            ),
+          },
+          {
             path: '/attendance/unmatched',
             element: (
               <RequirePermission permission="attendance:manage">
@@ -274,7 +290,17 @@ const pages: RouteObject[] = [
       },
       {
         element: <EmployeeShell />,
-        children: [{ path: '/me', element: inShell(<EmployeeHome />) }],
+        children: [
+          { path: '/me', element: inShell(<EmployeeHome />) },
+          {
+            path: '/me/attendance',
+            element: (
+              <RequirePermission permission="self:attendance">
+                {inShell(<MyAttendancePage />)}
+              </RequirePermission>
+            ),
+          },
+        ],
       },
     ],
   },

@@ -18,7 +18,7 @@ const LOG_2 = '0190a0b0-0000-7000-8000-000000001002';
 const LOG_3 = '0190a0b0-0000-7000-8000-000000001003';
 const LOG_4 = '0190a0b0-0000-7000-8000-000000001004';
 
-const SHIFT = {
+export const SHIFT = {
   workDate: '2026-12-03',
   scheduleId: '0190a0b0-0000-7000-8000-0000000005c1',
   scheduleCode: 'DAY',

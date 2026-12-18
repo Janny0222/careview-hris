@@ -18,6 +18,7 @@ describe('buildNav', () => {
       'Import DTR',
       'Attendance records',
       'Discrepancies',
+      'Correction requests',
       'Unmatched logs',
       'Schedules',
       'Holidays',

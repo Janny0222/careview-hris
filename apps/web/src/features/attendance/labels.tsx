@@ -18,13 +18,22 @@ import {
 } from 'lucide-react';
 import { StatusBadge, type StatusTone } from '@/features/attendance-setup/shared';
 import { cn } from '@/lib/utils';
-import type { IgnoredReason } from './api';
+import type { AttendanceRecord, IgnoredReason } from './api';
 
 // ---- times: 24-hour in the back office (doc 09), Manila wall time ------------------------------
 
 /** `HH:mm` of a Manila wall time or an ISO instant written with +08:00; empty for null. */
 export function time24(value: string | null | undefined): string {
   return value ? value.slice(11, 16) : '';
+}
+
+/** `h:mm AM` of a Manila wall time, an ISO instant written with +08:00, or an `HH:mm` time (the employee portal, doc 09); empty for null. */
+export function time12(value: string | null | undefined): string {
+  if (!value) return '';
+  const hhmm = value.length > 5 ? value.slice(11, 16) : value;
+  const [h = 0, m = '00'] = hhmm.split(':');
+  const hour = Number(h);
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${m} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
 /** The `YYYY-MM-DD` part of a Manila wall time (the string already is Manila time). */
@@ -67,6 +76,32 @@ export const FLAG_SPECS: Record<AttendanceFlag, FlagSpec> = {
   ACCEPTED: { label: 'Accepted', tone: 'info', icon: Info },
   OT_ACCEPTED: { label: 'OT accepted', tone: 'info', icon: Timer },
 };
+
+/** What a day shows first: problems before ordinary presence, doc 09 section 2.2 tones. */
+const HEADLINE_ORDER: AttendanceFlag[] = [
+  'ABSENT',
+  'INCOMPLETE',
+  'SEQUENCE_ERROR',
+  'NO_LOGS',
+  'NO_SCHEDULE',
+  'STRAY_LOG',
+  'LATE',
+  'UNDERTIME',
+  'OVERBREAK',
+  'OT_UNAPPROVED',
+  'EXCUSED',
+  'REST_DAY_WORKED',
+  'PRESENT',
+  'HOLIDAY',
+  'REST_DAY',
+  'ACCEPTED',
+  'OT_ACCEPTED',
+  'INFERRED_TYPES',
+];
+
+export function headlineFlag(r: Pick<AttendanceRecord, 'flags'>): AttendanceFlag | null {
+  return HEADLINE_ORDER.find((f) => r.flags.includes(f)) ?? null;
+}
 
 export function FlagChips({
   flags,

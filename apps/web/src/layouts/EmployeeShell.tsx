@@ -1,4 +1,5 @@
-import { Home, type LucideIcon } from 'lucide-react';
+import type { PermissionKey } from '@careview/shared';
+import { Clock, Home, type LucideIcon } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router';
 import { BrandMark } from '@/components/app/common';
 import { useMe } from '@/features/auth/api';
@@ -10,10 +11,15 @@ interface PortalItem {
   label: string;
   to: string;
   icon: LucideIcon;
+  /** Shown only when the user holds this permission. */
+  permission?: PermissionKey;
 }
 
-/** Phase 2 has only Home; Attendance, Payslips and Leave join as their modules land. */
-const PORTAL_ITEMS: PortalItem[] = [{ label: 'Home', to: '/me', icon: Home }];
+/** Home and Attendance so far; Payslips, Leave and Me join as their modules land (doc 09 5.4). */
+const PORTAL_ITEMS: PortalItem[] = [
+  { label: 'Home', to: '/me', icon: Home },
+  { label: 'Attendance', to: '/me/attendance', icon: Clock, permission: 'self:attendance' },
+];
 
 /**
  * Employee portal shell (§5.4): no sidebar. Top tabs from 768px, a glass bottom nav below it.
@@ -21,6 +27,7 @@ const PORTAL_ITEMS: PortalItem[] = [{ label: 'Home', to: '/me', icon: Home }];
 export function EmployeeShell() {
   const { data: me } = useMe();
   if (!me) return null;
+  const items = PORTAL_ITEMS.filter((i) => !i.permission || me.permissions.includes(i.permission));
 
   return (
     <div className="min-h-svh bg-background">
@@ -35,7 +42,7 @@ export function EmployeeShell() {
           </div>
         </div>
         <nav aria-label="Portal" className="mx-auto hidden max-w-[720px] gap-1 px-4 md:flex">
-          {PORTAL_ITEMS.map((item) => (
+          {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -66,7 +73,7 @@ export function EmployeeShell() {
         className="glass fixed inset-x-0 bottom-0 z-20 border-t pb-[env(safe-area-inset-bottom)] md:hidden"
       >
         <ul className="mx-auto flex h-16 max-w-[720px] items-stretch justify-around">
-          {PORTAL_ITEMS.map(({ label, to, icon: Icon }) => (
+          {items.map(({ label, to, icon: Icon }) => (
             <li key={to} className="flex">
               <NavLink
                 to={to}

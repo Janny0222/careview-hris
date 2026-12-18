@@ -1,4 +1,3 @@
-import type { AttendanceFlag } from '@careview/shared';
 import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -8,35 +7,9 @@ import { EmployeePicker, StatusBadge } from '@/features/attendance-setup/shared'
 import { formatDate, todayManila } from '@/lib/format';
 import { toApiError } from '@/services/http';
 import { useAttendanceRecords, type AttendanceRecord } from './api';
-import { FLAG_SPECS, time24 } from './labels';
+import { FLAG_SPECS, headlineFlag, time24 } from './labels';
 import { RecordDrawer } from './RecordDrawer';
 import { isMonth, monthBounds, shiftMonth } from './shared';
-
-/** What a day shows first: problems before ordinary presence, doc 09 section 2.2 tones. */
-const HEADLINE_ORDER: AttendanceFlag[] = [
-  'ABSENT',
-  'INCOMPLETE',
-  'SEQUENCE_ERROR',
-  'NO_LOGS',
-  'NO_SCHEDULE',
-  'STRAY_LOG',
-  'LATE',
-  'UNDERTIME',
-  'OVERBREAK',
-  'OT_UNAPPROVED',
-  'EXCUSED',
-  'REST_DAY_WORKED',
-  'PRESENT',
-  'HOLIDAY',
-  'REST_DAY',
-  'ACCEPTED',
-  'OT_ACCEPTED',
-  'INFERRED_TYPES',
-];
-
-export function headlineFlag(r: AttendanceRecord): AttendanceFlag | null {
-  return HEADLINE_ORDER.find((f) => r.flags.includes(f)) ?? null;
-}
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTH_FORMAT = new Intl.DateTimeFormat('en-PH', {
