@@ -15,6 +15,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:seed:demo": "tsx --env-file-if-exists=.env src/db/seeders/demo.ts",
+    "db:reset:demo-attendance": "tsx --env-file-if-exists=.env src/db/seeders/reset-demo-attendance.ts",
     "create-admin": "tsx --env-file-if-exists=.env src/cli/create-admin.ts"
   },
   "dependencies": {

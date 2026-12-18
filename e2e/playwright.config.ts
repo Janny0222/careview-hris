@@ -6,6 +6,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
   outputDir: '../test-results',
+  globalSetup: './global-setup.ts',
   reporter: [['list'], ['html', { outputFolder: '../playwright-report', open: 'never' }]],
   // One shared database and a 10/min login rate limit per IP: run serially, never retry a login.
   fullyParallel: false,

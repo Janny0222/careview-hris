@@ -7,6 +7,7 @@ import { env, requireEnv } from '../../config/env.ts';
 import { hashPassword } from '../../modules/auth/password.ts';
 import { encrypt } from '../../utils/crypto.ts';
 import { createSequelize, sequelize as appSequelize } from '../sequelize.ts';
+import { seedDemoAttendance } from './demo-attendance.ts';
 import { seedDemoEmployees } from './demo-employees.ts';
 
 /** Synthetic demo accounts only. Passwords come from DEMO_PASSWORD and are never stored in the repo. */
@@ -116,6 +117,7 @@ async function main(): Promise<void> {
       { bind: [demo.linkedEmployeeId, EMPLOYEE_LINK] },
     );
     employeeCount = demo.employees;
+    await seedDemoAttendance(actor[0]!.id, demo.ids);
   } finally {
     await db.close();
     await appSequelize.close();

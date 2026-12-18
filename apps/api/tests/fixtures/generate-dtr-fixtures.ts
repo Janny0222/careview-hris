@@ -53,6 +53,8 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 const OUT_A = resolve(here, 'dtr-format-a.xlsx');
 const OUT_B = resolve(here, 'dtr-format-b.xlsx');
+/** The same Format A bytes for the e2e journeys (e2e/attendance.spec.ts). */
+const OUT_A_E2E = resolve(here, '../../../../e2e/fixtures/dtr-format-a-e2e.xlsx');
 const FIXED_DATE = new Date(Date.UTC(2026, 0, 1));
 /**
  * fflate writes a zip entry's DOS mtime from the Date's local-time getters, so a UTC instant gives
@@ -712,8 +714,10 @@ async function main() {
 
   writeFileSync(OUT_A, bufA);
   writeFileSync(OUT_B, bufB);
+  writeFileSync(OUT_A_E2E, bufA);
   console.log(`wrote ${OUT_A} (${a.length} rows)`);
   console.log(`wrote ${OUT_B} (${b.length} rows)`);
+  console.log(`wrote ${OUT_A_E2E}`);
 }
 
 main().catch((err) => {
