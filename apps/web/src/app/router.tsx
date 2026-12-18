@@ -44,6 +44,26 @@ const ImportWizardPage = lazyPage(
   () => import('@/features/employee-imports/ImportWizardPage'),
   'ImportWizardPage',
 );
+const SchedulesPage = lazyPage(
+  () => import('@/features/attendance-setup/SchedulesPage'),
+  'SchedulesPage',
+);
+const HolidaysPage = lazyPage(
+  () => import('@/features/attendance-setup/HolidaysPage'),
+  'HolidaysPage',
+);
+const PeriodsPage = lazyPage(
+  () => import('@/features/attendance-setup/PeriodsPage'),
+  'PeriodsPage',
+);
+const PoliciesPage = lazyPage(
+  () => import('@/features/attendance-setup/PoliciesPage'),
+  'PoliciesPage',
+);
+const PayRulesPage = lazyPage(
+  () => import('@/features/attendance-setup/PayRulesPage'),
+  'PayRulesPage',
+);
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -142,6 +162,46 @@ const pages: RouteObject[] = [
             element: (
               <RequirePermission permission="employee:read:directory">
                 {inShell(<EmployeesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/schedules',
+            element: (
+              <RequirePermission permission="schedule:read">
+                {inShell(<SchedulesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/holidays',
+            element: (
+              <RequirePermission permission="holiday:read">
+                {inShell(<HolidaysPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/periods',
+            element: (
+              <RequirePermission permission="payroll_period:read">
+                {inShell(<PeriodsPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/hr/attendance-policies',
+            element: (
+              <RequirePermission permission="attendance_policy:read">
+                {inShell(<PoliciesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/hr/holiday-pay-rules',
+            element: (
+              <RequirePermission permission="holiday_pay_rule:read">
+                {inShell(<PayRulesPage />)}
               </RequirePermission>
             ),
           },
