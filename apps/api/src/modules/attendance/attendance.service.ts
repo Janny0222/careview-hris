@@ -19,7 +19,7 @@ import type {
   ProcessResult,
 } from './attendance.models.ts';
 import { attendanceRepository, type AttendanceRepository } from './attendance.repository.ts';
-import { processService, type ProcessService } from './process.service.ts';
+import { aroundDay, processService, type ProcessService } from './process.service.ts';
 import { enqueueProcessJobs } from './recompute.ts';
 import { addDays } from '../schedules/resolve-shift.ts';
 
@@ -224,10 +224,7 @@ export function createAttendanceService(
             },
             { transaction: t },
           );
-          const process = await processor.processRange(
-            { employeeIds: [employeeId], from: workDate, to },
-            t,
-          );
+          const process = await processor.processRange(aroundDay(employeeId, workDate, to), t);
           return { logIds: inserted.map((l) => l.id), process };
         });
       } catch (err) {

@@ -455,7 +455,8 @@ describe('recompute.enqueueForWindow', () => {
       target: { type: 'DEPARTMENT', id: otherDepartmentId },
       reason: 'test',
     });
-    expect(await enqueued()).toEqual([{ ids: [night], from: '2026-12-02', to: '2026-12-02' }]);
+    // I2: widened a day each side (the window's existing records on 12-01..12-03).
+    expect(await enqueued()).toEqual([{ ids: [night], from: D, to: '2026-12-03' }]);
 
     await boss.deleteAllJobs(QUEUES.attendanceProcess);
     await attendanceRecompute.enqueueForWindow({
@@ -478,7 +479,10 @@ describe('recompute.enqueueForWindow', () => {
 
     await boss.deleteAllJobs(QUEUES.attendanceProcess);
     await attendanceRecompute.enqueueForWindow({ from: D, to: D, allEmployees: true, reason: 'x' });
-    expect(await enqueued()).toEqual([{ ids: [dayA, dayB, night].sort(), from: D, to: D }]);
+    // Widened to 11-30..12-02; records start on D.
+    expect(await enqueued()).toEqual([
+      { ids: [dayA, dayB, night].sort(), from: D, to: '2026-12-02' },
+    ]);
   });
 
   it('a department move found through employment history on each date', async () => {
@@ -499,9 +503,10 @@ describe('recompute.enqueueForWindow', () => {
         },
       },
     );
+    // The window widens a day each side (to 12-02), still before the move.
     await attendanceRecompute.enqueueForWindow({
-      from: D,
-      to: '2026-12-02',
+      from: '2026-12-01',
+      to: '2026-12-01',
       target: { type: 'DEPARTMENT', id: otherDepartmentId },
       reason: 'test',
     });
@@ -552,7 +557,7 @@ describe('recompute.enqueueForWindow', () => {
       reason: 'Moved to the night team',
     });
     expect(move.status, JSON.stringify(move.body)).toBe(200);
-    expect(await enqueued()).toEqual([{ ids: [dayA], from: '2026-12-02', to: '2026-12-03' }]);
+    expect(await enqueued()).toEqual([{ ids: [dayA], from: D, to: '2026-12-03' }]);
 
     await boss.deleteAllJobs(QUEUES.attendanceProcess);
     const status = await call(app, admin, 'POST', `/api/v1/employees/${night}/status`, {
@@ -561,7 +566,7 @@ describe('recompute.enqueueForWindow', () => {
       reason: 'Resigned from the company',
     });
     expect(status.status, JSON.stringify(status.body)).toBe(200);
-    expect(await enqueued()).toEqual([{ ids: [night], from: '2026-12-03', to: '2026-12-03' }]);
+    expect(await enqueued()).toEqual([{ ids: [night], from: '2026-12-02', to: '2026-12-03' }]);
   });
 
   it('coalesces every window of one transaction into one pass after commit', async () => {
@@ -678,4 +683,51 @@ describe('attendance-process queue', () => {
       await boss.offWork(QUEUES.attendanceProcess);
     }
   }, 30_000);
+});
+
+describe('final review I2: recompute windows widen by a day each side', () => {
+  const D2 = '2026-12-02';
+  const D3 = '2026-12-03';
+  const runQueued = async () => {
+    for (const j of await queuedJobs()) await processService.processRange(j.data);
+  };
+
+  it('an employee window over D also recomputes existing records on D-1 and D+1', async () => {
+    const e = await hireEmployee(fx, no());
+    await run([e], '2026-11-30', D3);
+    await attendanceRecompute.enqueueForWindow({
+      from: D2,
+      to: D2,
+      employeeIds: [e],
+      reason: 'test',
+    });
+    expect((await queuedJobs()).map((j) => [j.data.from, j.data.to])).toEqual([[D, D3]]);
+  });
+
+  it('an override turning D into a night shift: D+1 no longer lists the moved morning log', async () => {
+    const e = await hireEmployee(fx, no());
+    await insertLog(e, `${D}T22:00`, null);
+    const morning = await insertLog(e, `${D2}T06:55`, null);
+    await insertLog(e, `${D2}T17:00`, null);
+    await run([e], D, D2);
+    expect((await recordOn(e, D2))!.computed_from.logIds).toContain(morning);
+
+    const res = await call(app, admin, 'POST', '/api/v1/schedule-overrides', {
+      employeeId: e,
+      workDate: D,
+      isRestDay: false,
+      startTime: '22:00',
+      endTime: '07:00',
+      breakMinutes: 60,
+      breakPaid: false,
+      breakStart: '02:00',
+      expectedMinutes: 480,
+      reason: 'Covering the night desk',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    await waitFor(async () => (await queuedJobs()).length > 0);
+    await runQueued();
+    expect((await recordOn(e, D))!.computed_from.logIds).toContain(morning);
+    expect((await recordOn(e, D2))!.computed_from.logIds).not.toContain(morning);
+  });
 });

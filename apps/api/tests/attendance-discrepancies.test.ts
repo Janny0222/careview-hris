@@ -813,3 +813,35 @@ describe('final review fixes: ambiguous attribution (I3) and contradicted resolu
     expect(await kindsOf(e, D)).toEqual([]);
   });
 });
+
+describe('final review I2: voids recompute the neighbouring days', () => {
+  it('unvoiding a log no record references recomputes D-1, whose night shift it belongs to', async () => {
+    const e = await hireEmployee(fx, no());
+    await assignSchedule(
+      'EMPLOYEE',
+      e,
+      await createSchedule(app, admin, '22:00', '07:00', '02:00'),
+    );
+    await insertLog(e, `${D}T22:00`, 'IN');
+    const out = await insertLog(e, `${D2}T07:00`, 'OUT');
+    const voided = await call(app, hr, 'POST', '/api/v1/attendance/log-voids', {
+      logId: out,
+      reason: 'Scanned twice by mistake at the gate',
+    });
+    expect(voided.status, JSON.stringify(voided.body)).toBe(201);
+    await processDays([e], D, D2);
+    expect(await recordOn(e, D)).toMatchObject({ flags: ['INCOMPLETE'] });
+    // Make the log unreferenced: no record lists it (the fallback path of the work-date lookup).
+    await testSequelize.query(
+      `UPDATE daily_attendance_records SET computed_from = jsonb_set(jsonb_set(computed_from,
+         '{ignored}', '[]'::jsonb), '{logIds}', '[]'::jsonb) WHERE employee_id = :e`,
+      { replacements: { e } },
+    );
+
+    const res = await call(app, hr, 'DELETE', `/api/v1/attendance/log-voids/${out}`, {
+      reason: 'The scan was genuine after all',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(await recordOn(e, D)).toMatchObject({ flags: ['PRESENT'], status: 'OK' });
+  });
+});

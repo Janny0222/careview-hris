@@ -395,3 +395,70 @@ describe('GET /me/attendance', () => {
     ).toBe(404);
   });
 });
+
+describe('final review I2: single-day writes recompute the neighbouring days', () => {
+  const D0 = '2026-11-30'; // Monday
+  const D2 = '2026-12-02';
+
+  async function nightWorker(): Promise<string> {
+    const e = await hireEmployee(fx, no());
+    await assignSchedule(
+      'EMPLOYEE',
+      e,
+      await createSchedule(app, admin, '22:00', '07:00', '02:00'),
+    );
+    return e;
+  }
+
+  it('a manual OUT on D that belongs to D-1 night shift completes D-1 in the same request', async () => {
+    const e = await nightWorker();
+    await insertLog(e, `${D0}T22:00`, 'IN');
+    await processService.processRange({ employeeIds: [e], from: D0, to: D });
+    expect(await recordOn(e, D0)).toMatchObject({ flags: ['INCOMPLETE'] });
+
+    const res = await manual(hr, {
+      employeeId: e,
+      workDate: D,
+      logs: [{ at: `${D}T07:00`, type: 'OUT' }],
+      reason: 'Device missed the morning tap out',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(await recordOn(e, D0)).toMatchObject({
+      flags: ['PRESENT'],
+      status: 'OK',
+      worked_min: 480,
+    });
+  });
+
+  it('neighbours are recomputed only when they already have a record, and never on a locked date', async () => {
+    const e = await hireEmployee(fx, no());
+    // Nothing processed on D-1 or D+1: a manual entry on D does not create records there.
+    const res = await manual(hr, {
+      employeeId: e,
+      workDate: D,
+      logs: [
+        { at: `${D}T08:00`, type: 'IN' },
+        { at: `${D}T17:00`, type: 'OUT' },
+      ],
+      reason: 'Biometric device was offline',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(await recordOn(e, D0)).toBeUndefined();
+    expect(await recordOn(e, D2)).toBeUndefined();
+
+    // A locked D-1 does not block a write on D and is not rewritten.
+    const f = await nightWorker();
+    await insertLog(f, `${D0}T22:00`, 'IN');
+    await processService.processRange({ employeeIds: [f], from: D0, to: D });
+    const before = await recordOn(f, D0);
+    await approvePeriod('2026-11-16', D0);
+    const ok = await manual(hr, {
+      employeeId: f,
+      workDate: D,
+      logs: [{ at: `${D}T07:00`, type: 'OUT' }],
+      reason: 'Device missed the morning tap out',
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(await recordOn(f, D0)).toEqual(before);
+  });
+});

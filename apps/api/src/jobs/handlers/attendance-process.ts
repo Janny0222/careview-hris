@@ -16,8 +16,13 @@ export function createAttendanceProcessHandler(deps?: {
     jobs: JobWithMetadata<AttendanceProcessJob>[],
   ): Promise<JobResult[]> {
     return runEachJob(jobs, async (job) => {
-      const { employeeIds, from, to, reason } = job.data;
-      const result = await service.processRange({ employeeIds, from, to });
+      const { employeeIds, from, to, reason, existingOnlyDates } = job.data;
+      const result = await service.processRange({
+        employeeIds,
+        from,
+        to,
+        ...(existingOnlyDates && { existingOnlyDates }),
+      });
       return { reason, from, to, ...result };
     });
   };

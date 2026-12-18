@@ -30,7 +30,7 @@ import {
   type CorrectionState,
   type CorrectionsRepository,
 } from './corrections.repository.ts';
-import { processService, type ProcessService } from './process.service.ts';
+import { aroundDay, processService, type ProcessService } from './process.service.ts';
 
 const MIME = { pdf: 'application/pdf', png: 'image/png', jpeg: 'image/jpeg' } as const;
 
@@ -520,7 +520,7 @@ export function createCorrectionsService(
             },
             t,
           );
-          return processor.processRange({ employeeIds: [employeeId], from: workDate, to }, t);
+          return processor.processRange(aroundDay(employeeId, workDate, to), t);
         });
       } catch (err) {
         const db = dbError(err);

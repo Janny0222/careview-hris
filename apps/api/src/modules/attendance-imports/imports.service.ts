@@ -49,7 +49,7 @@ import { todayInManila } from '../../utils/dates.ts';
 import { attendanceRepository, PROCESSING_STATUSES } from '../attendance/attendance.repository.ts';
 import { processService as defaultProcessService } from '../attendance/process.service.ts';
 import type { PreviewDay, ProcessService } from '../attendance/process.service.ts';
-import { enqueueProcessJobs } from '../attendance/recompute.ts';
+import { enqueueProcessJobsAround } from '../attendance/recompute.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { cleanFileName } from '../documents/documents.service.ts';
@@ -468,7 +468,7 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
     // Plus every employee the batch wrote or linked logs for.
     const matched = await repo.committedEmployees(b.id, t);
     const ids = [...new Set([...active, ...matched])];
-    return enqueueProcessJobs(ids, b.rangeStart, b.rangeEnd, reason, actorId, t);
+    return enqueueProcessJobsAround(ids, b.rangeStart, b.rangeEnd, reason, actorId, t);
   }
 
   /**
@@ -1211,7 +1211,7 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
         for (const b of await repo.batchRanges(batchIds)) {
           const ids = [...new Set(open.filter((c) => c.batchId === b.id).map((c) => c.employeeId))];
           jobIds.push(
-            ...(await enqueueProcessJobs(
+            ...(await enqueueProcessJobsAround(
               ids,
               b.rangeStart,
               b.rangeEnd,
@@ -1224,7 +1224,7 @@ export function createDtrImportsService(deps: DtrImportsDeps = {}) {
         // Not expected (only imports store unmatched logs): each such log's own dates.
         for (const c of open.filter((l) => l.batchId === null)) {
           jobIds.push(
-            ...(await enqueueProcessJobs(
+            ...(await enqueueProcessJobsAround(
               [c.employeeId],
               dateOf(c),
               dateOf(c),

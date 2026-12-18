@@ -769,3 +769,32 @@ describe('F21: correction approval vs period approval', () => {
     expect(await recordOn(empB, D)).toMatchObject({ status: 'OK', approved: true });
   });
 });
+
+describe('final review I2: correction approval recomputes D-1', () => {
+  it('an approved OUT on D that belongs to D-1 night shift completes D-1 in the same request', async () => {
+    const D2 = '2026-12-02';
+    const night = await hireEmployee(fx, no());
+    await assignSchedule(
+      'EMPLOYEE',
+      night,
+      await createSchedule(app, admin, '22:00', '07:00', '02:00'),
+    );
+    await link(userAId, night);
+    await insertLog(night, `${D}T22:00`, 'IN');
+    await processService.processRange({ employeeIds: [night], from: D, to: D2 });
+    expect(await recordOn(night, D)).toMatchObject({ flags: ['INCOMPLETE'] });
+
+    const req = await filed(userA, {
+      workDate: D2,
+      logs: [{ at: `${D2}T07:00`, type: 'OUT' }],
+      reason: REASON,
+    });
+    const approved = await call(app, hr, 'POST', `${HR}/${req.id}/approve`, { version: 1 });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    expect(await recordOn(night, D)).toMatchObject({
+      flags: ['PRESENT'],
+      status: 'OK',
+      worked_min: 480,
+    });
+  });
+});

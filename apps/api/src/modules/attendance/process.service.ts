@@ -43,6 +43,29 @@ export interface ProcessRangeInput {
   from: string;
   /** `YYYY-MM-DD`, inclusive. */
   to: string;
+  /**
+   * Dates of the range on which only an existing record is recomputed: a day without one gets
+   * none (the neighbours of a single-day write, which must not gain a fresh NO_LOGS record).
+   */
+  existingOnlyDates?: string[];
+}
+
+/**
+ * The range a write on one work date recomputes: attribution competes across adjacent days (an
+ * overnight OUT on D may belong to D-1's shift, an override on D may move a D+1 log to D), so
+ * D-1 and D+1 are recomputed too, but only where they already have a record. `to` extends the
+ * range when the write itself reaches D+1 (a log on it), and then D+1 is processed in full.
+ * Locked dates are skipped by `processRange` as always.
+ */
+export function aroundDay(employeeId: string, workDate: string, to = workDate): ProcessRangeInput {
+  const before = addDays(workDate, -1);
+  const after = addDays(workDate, 1);
+  return {
+    employeeIds: [employeeId],
+    from: before,
+    to: to > after ? to : after,
+    existingOnlyDates: to < after ? [before, after] : [before],
+  };
 }
 
 const dateRange = (from: string, to: string): string[] =>
@@ -270,7 +293,8 @@ export function createProcessService(
 
     for (let i = 0; i < ids.length; i += PROCESS_TX_CHUNK) {
       const chunk = ids.slice(i, i + PROCESS_TX_CHUNK);
-      const run = (tx: Transaction) => processChunk(chunk, from, to, tx, result);
+      const run = (tx: Transaction) =>
+        processChunk(chunk, from, to, new Set(input.existingOnlyDates), tx, result);
       if (t) await run(t);
       else await sequelize.transaction(run);
     }
@@ -323,6 +347,7 @@ export function createProcessService(
     ids: string[],
     from: string,
     to: string,
+    existingOnly: ReadonlySet<string>,
     t: Transaction,
     result: ProcessResult,
   ): Promise<void> {
@@ -335,7 +360,7 @@ export function createProcessService(
     const data = await loadChunk(ids, from, to, t);
     await afterRead?.(ids);
 
-    const out = computeChunk(data, ids, dates, true);
+    const out = computeChunk(data, ids, dates, true, existingOnly);
     result.errors.push(...out.errors);
     result.unchanged += out.unchanged;
     result.removed += await repo.deleteRecords(removalsOf(data, out), t);
@@ -396,6 +421,7 @@ export function createProcessService(
     ids: string[],
     dates: string[],
     respectExisting: boolean,
+    existingOnly: ReadonlySet<string> = new Set(),
   ): ChunkOutcome {
     const out: ChunkOutcome = { days: [], skipped: [], unchanged: 0, errors: [] };
     const extDates = dateRange(addDays(data.from, -1), addDays(data.to, 1));
@@ -444,6 +470,7 @@ export function createProcessService(
 
       for (const workDate of dates) {
         const key = shiftKey(employeeId, workDate);
+        if (existingOnly.has(workDate) && !existingByKey.has(key)) continue;
         const before = respectExisting ? existingByKey.get(key) : undefined;
         if (before?.approved) continue;
         if (!active.get(employeeId)?.has(workDate)) {

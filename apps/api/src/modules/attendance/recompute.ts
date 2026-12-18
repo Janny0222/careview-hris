@@ -54,13 +54,21 @@ export interface AttendanceProcessJob {
   from: string;
   to: string;
   reason: string;
+  /** Dates on which only existing records are recomputed (`ProcessRangeInput`). */
+  existingOnlyDates?: string[];
 }
 
-/** The job's single-flight key: sha256 of the sorted ids and the range. */
-export function processJobKey(employeeIds: readonly string[], from: string, to: string): string {
+/** The job's single-flight key: sha256 of the sorted ids, the range and the existing-only dates. */
+export function processJobKey(
+  employeeIds: readonly string[],
+  from: string,
+  to: string,
+  existingOnlyDates: readonly string[] = [],
+): string {
   const ids = [...employeeIds].map((id) => id.toLowerCase()).sort();
+  const only = existingOnlyDates.length > 0 ? `|${[...existingOnlyDates].sort().join(',')}` : '';
   return createHash('sha256')
-    .update(`${ids.join(',')}|${from}|${to}`)
+    .update(`${ids.join(',')}|${from}|${to}${only}`)
     .digest('hex');
 }
 
@@ -68,7 +76,8 @@ export function processJobKey(employeeIds: readonly string[], from: string, to: 
  * Sends one job per chunk of 50 employees (sorted by id). On the stately queue a job with the
  * same key that is already queued absorbs this request (it has not run yet, so it will see the
  * new data); one that is running does not, and a second job is queued behind it (F3). With
- * `transaction` the jobs are sent in it: they exist only if it commits.
+ * `transaction` the jobs are sent in it: they exist only if it commits. A range longer than
+ * MAX_ATTENDANCE_RANGE_DAYS is split, so a job never exceeds 50 employees x 62 days.
  */
 export async function enqueueProcessJobs(
   employeeIds: readonly string[],
@@ -77,21 +86,52 @@ export async function enqueueProcessJobs(
   reason: string,
   createdBy: string | null,
   transaction?: Transaction,
+  opts: { existingOnlyDates?: readonly string[] } = {},
 ): Promise<string[]> {
   const ids = [...new Set(employeeIds.map((id) => id.toLowerCase()))].sort();
   const jobIds: string[] = [];
-  for (let i = 0; i < ids.length; i += ATTENDANCE_PROCESS_CHUNK) {
-    const chunk = ids.slice(i, i + ATTENDANCE_PROCESS_CHUNK);
-    const data: AttendanceProcessJob = { employeeIds: chunk, from, to, reason };
-    jobIds.push(
-      await enqueue(QUEUES.attendanceProcess, data, {
-        singletonKey: processJobKey(chunk, from, to),
-        createdBy,
-        ...(transaction && { transaction }),
-      }),
-    );
+  for (let start = from; start <= to; start = addDays(start, MAX_ATTENDANCE_RANGE_DAYS)) {
+    const candidate = addDays(start, MAX_ATTENDANCE_RANGE_DAYS - 1);
+    const end = candidate < to ? candidate : to;
+    const only = (opts.existingOnlyDates ?? []).filter((d) => d >= start && d <= end);
+    for (let i = 0; i < ids.length; i += ATTENDANCE_PROCESS_CHUNK) {
+      const chunk = ids.slice(i, i + ATTENDANCE_PROCESS_CHUNK);
+      const data: AttendanceProcessJob = {
+        employeeIds: chunk,
+        from: start,
+        to: end,
+        reason,
+        ...(only.length > 0 && { existingOnlyDates: only }),
+      };
+      jobIds.push(
+        await enqueue(QUEUES.attendanceProcess, data, {
+          singletonKey: processJobKey(chunk, start, end, only),
+          createdBy,
+          ...(transaction && { transaction }),
+        }),
+      );
+    }
   }
   return jobIds;
+}
+
+/**
+ * Processing of `[from, to]` plus the day before and after, where only existing records are
+ * recomputed (I2: a log in the range can belong to a neighbouring day's shift).
+ */
+export function enqueueProcessJobsAround(
+  employeeIds: readonly string[],
+  from: string,
+  to: string,
+  reason: string,
+  createdBy: string | null,
+  transaction?: Transaction,
+): Promise<string[]> {
+  const before = addDays(from, -1);
+  const after = addDays(to, 1);
+  return enqueueProcessJobs(employeeIds, before, after, reason, createdBy, transaction, {
+    existingOnlyDates: [before, after],
+  });
 }
 
 /** The SQL condition (on records `r`) and replacements that select a window's scope. */
@@ -137,7 +177,10 @@ function scopeOf(w: RecomputeWindow): { sql: string; replacements: Record<string
  * such record date) split into windows of at most MAX_ATTENDANCE_RANGE_DAYS (62) days, each job
  * naming only the chunk's employees with records overlapping its window. So every job stays
  * within 50 employees x 62 days. Who gets a record on each date (F24, Decision 11) is decided by
- * the job itself, so an employee whose status ends loses those records there.
+ * the job itself, so an employee whose status ends loses those records there. The window is
+ * widened by a day each side first (I2): attribution competes across adjacent days, so a change
+ * on D can move a log to or from D-1 or D+1. Only existing records are touched, and unchanged
+ * ones are hash no-ops.
  */
 async function enqueueNow(w: RecomputeWindow): Promise<string[]> {
   let to = w.to;
@@ -147,8 +190,10 @@ async function enqueueNow(w: RecomputeWindow): Promise<string[]> {
     to = latest !== null && latest > today ? latest : today;
   }
   if (to < w.from) return [];
+  const from = addDays(w.from, -1);
+  to = addDays(to, 1);
   const { sql, replacements } = scopeOf(w);
-  const spans = await attendanceRepository.recordSpans(sql, replacements, w.from, to);
+  const spans = await attendanceRepository.recordSpans(sql, replacements, from, to);
   const jobIds: string[] = [];
   for (let i = 0; i < spans.length; i += ATTENDANCE_PROCESS_CHUNK) {
     const chunk = spans.slice(i, i + ATTENDANCE_PROCESS_CHUNK);

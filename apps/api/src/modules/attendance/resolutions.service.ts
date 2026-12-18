@@ -14,7 +14,7 @@ import {
   type LogVoidDto,
   type ResolutionRow,
 } from './attendance.repository.ts';
-import { processService, type ProcessService } from './process.service.ts';
+import { aroundDay, processService, type ProcessService } from './process.service.ts';
 
 const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`);
 
@@ -42,8 +42,9 @@ export function createResolutionsService(
   const audit = deps.audit ?? auditService;
   const periods = deps.periods ?? periodsService;
 
+  /** The day and its neighbours (where they have a record): attribution crosses midnight. */
   const recompute = (employeeId: string, workDate: string, t: Transaction) =>
-    processor.processRange({ employeeIds: [employeeId], from: workDate, to: workDate }, t);
+    processor.processRange(aroundDay(employeeId, workDate), t);
 
   function record(
     action:

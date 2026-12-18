@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { addDays } from '@careview/payroll-engine';
 import ExcelJS from 'exceljs';
 import type { Express } from 'express';
 import type { JobWithMetadata } from 'pg-boss';
@@ -404,7 +405,17 @@ describe('DTR commit: Format A acceptance', () => {
     for (const no of [...DTR_FIXTURE_EMPLOYEES.map((e) => e.employeeNo), NO_LOGS_EMPLOYEE]) {
       expect(processed.has(employees[no]!), no).toBe(true);
     }
-    expect(jobs.every((j) => j.from === RANGE.rangeStart && j.to === RANGE.rangeEnd)).toBe(true);
+    // I2: a day each side, where only existing records are recomputed (never a new NO_LOGS day).
+    const before = addDays(RANGE.rangeStart, -1);
+    const after = addDays(RANGE.rangeEnd, 1);
+    expect(
+      jobs.every(
+        (j) =>
+          j.from === before &&
+          j.to === after &&
+          JSON.stringify(j.existingOnlyDates) === JSON.stringify([before, after]),
+      ),
+    ).toBe(true);
     const recs = await allRecords();
     expectContract(recs, DTR_A_RECORDS, DTR_A_RECORD_COUNT);
     // Mon-Fri of 2026-12-01..15 are 11 workdays: each a NO_LOGS day awaiting review.
@@ -775,7 +786,7 @@ describe('DTR commit: Format A acceptance', () => {
     expect(JSON.stringify(failed!.after)).not.toContain('storage unavailable');
     const jobs = await drainProcessing();
     expect(jobs.length).toBeGreaterThan(0);
-    expect(jobs.every((j) => j.from === '2026-12-24' && j.to === '2026-12-24')).toBe(true);
+    expect(jobs.every((j) => j.from === '2026-12-23' && j.to === '2026-12-25')).toBe(true);
   });
 
   it('relink leaves logs on a locked date or before the hire unmatched and gives a relinked summary day its declared break', async () => {
