@@ -1,28 +1,12 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { FormAlert } from '@/components/app/common';
+import { Count } from '@/components/import/StatTile';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 import { useJobProgress } from '@/hooks/useJobProgress';
 import { errorReportPath, useRefreshBatch, type ImportBatch } from '../api';
 import { DownloadLink } from '@/components/app/DownloadLink';
-
-function Count({ value, label }: { value: number; label: string }) {
-  return (
-    <div
-      role="group"
-      aria-label={`${value} ${label}`}
-      className="rounded-xl border bg-card px-4 py-3"
-    >
-      <p aria-hidden="true" className="text-2xl font-semibold">
-        {value}
-      </p>
-      <p aria-hidden="true" className="text-[13px] text-text-muted">
-        {label}
-      </p>
-    </div>
-  );
-}
 
 /** Follows the commit job, then shows what the import did. */
 export function ResultsStep({

@@ -1,4 +1,5 @@
 import type { HolidayType } from '@careview/shared';
+import type { LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { FormAlert } from '@/components/app/common';
 import { NativeSelect } from '@/components/app/fields';
@@ -224,22 +225,33 @@ export function HolidayTypeBadge({ type }: { type: HolidayType }) {
   );
 }
 
+/** The semantic status tones of doc 09 section 2.2. */
+export type StatusTone =
+  'neutral' | 'info' | 'progress' | 'success' | 'warning' | 'danger' | 'locked';
+
+const TONE_CLASS: Record<StatusTone, string> = {
+  neutral: 'border-dashed border-line-strong text-text-muted',
+  info: 'border-transparent bg-primary-soft text-primary-text',
+  progress: 'border-transparent bg-teal-soft text-teal-text',
+  success: 'border-transparent bg-success-soft text-success-text',
+  warning: 'border-transparent bg-warning-soft text-warning-text',
+  danger: 'border-transparent bg-danger-soft text-danger-text',
+  locked: 'border-dashed border-line-strong bg-surface-2 text-text-muted',
+};
+
 export function StatusBadge({
   tone,
+  icon: Icon,
   children,
 }: {
-  tone: 'success' | 'warning' | 'neutral';
+  tone: StatusTone;
+  /** A status is never colour alone: the icon (doc 09 section 2.2) backs the tone. */
+  icon?: LucideIcon;
   children: ReactNode;
 }) {
   return (
-    <Badge
-      variant="outline"
-      className={cn(
-        tone === 'success' && 'border-transparent bg-success-soft text-success-text',
-        tone === 'warning' && 'border-transparent bg-warning-soft text-warning-text',
-        tone === 'neutral' && 'border-dashed border-line-strong text-text-muted',
-      )}
-    >
+    <Badge variant="outline" className={cn(TONE_CLASS[tone])}>
+      {Icon ? <Icon aria-hidden="true" /> : null}
       {children}
     </Badge>
   );

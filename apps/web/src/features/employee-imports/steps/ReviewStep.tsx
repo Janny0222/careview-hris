@@ -1,6 +1,7 @@
 import { EMPLOYEE_IMPORT_FIELDS, type ImportRowStatus, type ImportStats } from '@careview/shared';
 import { useState } from 'react';
 import { EmptyState, FormAlert, InlineLoader } from '@/components/app/common';
+import { StatTile } from '@/components/import/StatTile';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -27,22 +28,6 @@ const FILTER_STATUS: Record<Filter, ImportRowStatus | undefined> = {
   DUPLICATES: 'DUPLICATE',
   ALL: undefined,
 };
-
-function StatTile({ text, tone }: { text: string; tone?: 'ok' | 'warn' | 'bad' }) {
-  const [count = '', ...label] = text.split(' ');
-  const color =
-    tone === 'bad' ? 'text-danger-text' : tone === 'warn' ? 'text-warning-text' : 'text-text';
-  return (
-    <div role="group" aria-label={text} className="rounded-xl border bg-card px-4 py-3">
-      <p aria-hidden="true" className={`text-2xl font-semibold ${color}`}>
-        {count}
-      </p>
-      <p aria-hidden="true" className="text-[13px] text-text-muted">
-        {label.join(' ')}
-      </p>
-    </div>
-  );
-}
 
 function diffValue(v: DiffEntry['from']): string {
   if (v === null || v === '') return 'empty';

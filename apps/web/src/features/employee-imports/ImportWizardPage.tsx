@@ -1,10 +1,9 @@
 import type { ImportBatchStatus } from '@careview/shared';
-import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { EmptyState, FormAlert, InlineLoader, PageHeader } from '@/components/app/common';
+import { Stepper } from '@/components/import/Stepper';
 import { Button } from '@/components/ui/button';
-import { cn } from '@/lib/utils';
 import { toApiError } from '@/services/http';
 import { useBatch, type ImportBatch } from './api';
 import { ConfirmStep } from './steps/ConfirmStep';
@@ -33,42 +32,6 @@ function stepOf(status: ImportBatchStatus): Step {
   }
 }
 
-function Stepper({ current }: { current: Step }) {
-  return (
-    <ol aria-label="Import progress" className="mb-6 flex flex-wrap gap-x-2 gap-y-2 text-sm">
-      {STEPS.map((label, i) => {
-        const n = i + 1;
-        const state = n < current ? 'done' : n === current ? 'current' : 'todo';
-        return (
-          <li
-            key={label}
-            aria-current={state === 'current' ? 'step' : undefined}
-            className="flex items-center gap-2"
-          >
-            <span
-              className={cn(
-                'grid size-6 place-items-center rounded-full border text-xs font-medium',
-                state === 'current' && 'border-primary bg-primary text-primary-foreground',
-                state === 'done' && 'border-primary text-primary',
-                state === 'todo' && 'text-text-muted',
-              )}
-            >
-              {state === 'done' ? <Check aria-hidden="true" className="size-3.5" /> : n}
-            </span>
-            <span className={cn(state === 'todo' ? 'text-text-muted' : 'font-medium')}>
-              {label}
-              {state === 'done' ? <span className="sr-only"> (done)</span> : null}
-            </span>
-            {n < STEPS.length ? (
-              <span aria-hidden="true" className="mx-1 h-px w-6 bg-border" />
-            ) : null}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
 /** `/employees/import` (upload) and `/employees/import/:batchId` (resume at the batch's step). */
 export function ImportWizardPage() {
   const { batchId } = useParams();
@@ -83,7 +46,7 @@ export function ImportWizardPage() {
       />
       {!batchId ? (
         <>
-          <Stepper current={1} />
+          <Stepper steps={STEPS} current={1} />
           <UploadStep
             onUploaded={(id) => void navigate(`/employees/import/${encodeURIComponent(id)}`)}
           />
@@ -134,7 +97,7 @@ function Wizard({ batch }: { batch: ImportBatch }) {
 
   return (
     <>
-      <Stepper current={step} />
+      <Stepper steps={STEPS} current={step} />
       {step === 2 ? (
         <MapStep batch={batch} />
       ) : step === 3 ? (

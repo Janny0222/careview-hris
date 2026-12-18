@@ -48,8 +48,8 @@ describe('PeriodsPage', () => {
     expect(within(open).getByText('Open')).toBeInTheDocument();
     const approved = screen.getByRole('row', { name: /2026-11B/ });
     expect(within(approved).getByText('Approved')).toBeInTheDocument();
-    // Approve and reopen arrive with the attendance review screens.
-    expect(screen.queryByRole('button', { name: /Approve|Reopen/ })).not.toBeInTheDocument();
+    expect(within(open).getByRole('button', { name: 'Approve 2026-12A' })).toBeInTheDocument();
+    expect(within(approved).getByRole('button', { name: 'Reopen 2026-11B' })).toBeInTheDocument();
   });
 
   it('is read-only without payroll_period:manage', async () => {
@@ -57,6 +57,7 @@ describe('PeriodsPage', () => {
     await renderPage({ permissions: ['payroll_period:read'] });
     expect(screen.queryByRole('button', { name: 'New period' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Approve|Reopen) / })).not.toBeInTheDocument();
   });
 
   it('creates a period', async () => {

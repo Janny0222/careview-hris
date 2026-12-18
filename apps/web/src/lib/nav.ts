@@ -6,11 +6,15 @@ import {
   CalendarRange,
   Coins,
   FileUp,
+  ListChecks,
   LayoutDashboard,
   Network,
   SlidersHorizontal,
   ScrollText,
   ShieldCheck,
+  TriangleAlert,
+  Unlink,
+  Upload,
   UserRound,
   Users,
   type LucideIcon,
@@ -66,6 +70,34 @@ const PEOPLE_ITEMS: readonly Omit<NavItem, 'group'>[] = [
 ];
 
 const ATTENDANCE_ITEMS: readonly Omit<NavItem, 'group'>[] = [
+  {
+    key: 'dtr-import',
+    label: 'Import DTR',
+    to: '/attendance/import',
+    icon: Upload,
+    permission: 'attendance:import',
+  },
+  {
+    key: 'attendance-records',
+    label: 'Attendance records',
+    to: '/attendance/records',
+    icon: ListChecks,
+    permission: 'attendance:read:all',
+  },
+  {
+    key: 'discrepancies',
+    label: 'Discrepancies',
+    to: '/attendance/discrepancies',
+    icon: TriangleAlert,
+    permission: 'attendance:read:all',
+  },
+  {
+    key: 'unmatched-logs',
+    label: 'Unmatched logs',
+    to: '/attendance/unmatched',
+    icon: Unlink,
+    permission: 'attendance:manage',
+  },
   {
     key: 'schedules',
     label: 'Schedules',
@@ -158,6 +190,11 @@ const CRUMBS: Record<string, string[]> = {
   '/hr/org/positions': ['Administration', 'Organization', 'Positions'],
   '/hr/org/cost-centers': ['Administration', 'Organization', 'Cost centers'],
   '/hr/org/employment-types': ['Administration', 'Organization', 'Employment types'],
+  '/attendance/import': ['Attendance', 'Import DTR'],
+  '/attendance/records': ['Attendance', 'Attendance records'],
+  '/attendance/calendar': ['Attendance', 'Employee calendar'],
+  '/attendance/discrepancies': ['Attendance', 'Discrepancies'],
+  '/attendance/unmatched': ['Attendance', 'Unmatched logs'],
   '/attendance/schedules': ['Attendance', 'Schedules'],
   '/attendance/holidays': ['Attendance', 'Holidays'],
   '/attendance/periods': ['Attendance', 'Payroll periods'],
@@ -173,8 +210,12 @@ export function breadcrumbsFor(pathname: string): string[] {
   // A batch being resumed (/employees/import/<id>) sits under the import page.
   const key = /^\/employees\/import\/[^/]+$/.test(normalised)
     ? '/employees/import'
-    : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
-      ? '/employees'
-      : normalised;
+    : /^\/attendance\/import\/[^/]+$/.test(normalised)
+      ? '/attendance/import'
+      : /^\/attendance\/calendar\/[^/]+$/.test(normalised)
+        ? '/attendance/calendar'
+        : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
+          ? '/employees'
+          : normalised;
   return CRUMBS[key] ?? [];
 }

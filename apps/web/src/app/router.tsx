@@ -64,6 +64,23 @@ const PayRulesPage = lazyPage(
   () => import('@/features/attendance-setup/PayRulesPage'),
   'PayRulesPage',
 );
+const DtrImportWizard = lazyPage(
+  () => import('@/features/attendance/DtrImportWizard'),
+  'DtrImportWizard',
+);
+const RecordsPage = lazyPage(() => import('@/features/attendance/RecordsPage'), 'RecordsPage');
+const EmployeeAttendanceCalendar = lazyPage(
+  () => import('@/features/attendance/EmployeeAttendanceCalendar'),
+  'EmployeeAttendanceCalendar',
+);
+const DiscrepanciesPage = lazyPage(
+  () => import('@/features/attendance/DiscrepanciesPage'),
+  'DiscrepanciesPage',
+);
+const UnmatchedLogsPage = lazyPage(
+  () => import('@/features/attendance/UnmatchedLogsPage'),
+  'UnmatchedLogsPage',
+);
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -162,6 +179,46 @@ const pages: RouteObject[] = [
             element: (
               <RequirePermission permission="employee:read:directory">
                 {inShell(<EmployeesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/import/:batchId?',
+            element: (
+              <RequirePermission permission="attendance:import">
+                {inShell(<DtrImportWizard />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/records',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<RecordsPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/calendar/:employeeId?',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<EmployeeAttendanceCalendar />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/discrepancies',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<DiscrepanciesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/unmatched',
+            element: (
+              <RequirePermission permission="attendance:manage">
+                {inShell(<UnmatchedLogsPage />)}
               </RequirePermission>
             ),
           },

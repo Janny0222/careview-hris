@@ -23,6 +23,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { PeriodApprovalDialog } from '@/features/attendance/PeriodApprovalDialog';
 import { usePermission } from '@/features/auth/api';
 import { formatDate } from '@/lib/format';
 import { toApiError } from '@/services/http';
@@ -195,8 +196,12 @@ function PeriodForm({ period, onClose }: { period: Period | null; onClose: () =>
 
 export function PeriodsPage() {
   const canManage = usePermission('payroll_period:manage');
+  const canApprove = usePermission('attendance:period:approve');
   const list = usePeriods();
   const [editing, setEditing] = useState<{ period: Period | null } | null>(null);
+  const [approval, setApproval] = useState<{ period: Period; mode: 'approve' | 'reopen' } | null>(
+    null,
+  );
   const periods = [...(list.data ?? [])].sort((a, b) => b.startDate.localeCompare(a.startDate));
 
   return (
@@ -233,7 +238,7 @@ export function PeriodsPage() {
                 <TableHead scope="col">Dates</TableHead>
                 <TableHead scope="col">Pay date</TableHead>
                 <TableHead scope="col">Attendance</TableHead>
-                {canManage ? (
+                {canManage || canApprove ? (
                   <TableHead scope="col">
                     <span className="sr-only">Actions</span>
                   </TableHead>
@@ -262,22 +267,45 @@ export function PeriodsPage() {
                       <StatusBadge tone="warning">Open</StatusBadge>
                     )}
                   </TableCell>
-                  {canManage ? (
-                    <TableCell className="w-16 text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Edit ${p.code}`}
-                        disabled={p.attendanceStatus === 'APPROVED'}
-                        title={
-                          p.attendanceStatus === 'APPROVED'
-                            ? 'Attendance is approved. Reopen it before editing.'
-                            : undefined
-                        }
-                        onClick={() => setEditing({ period: p })}
-                      >
-                        <Pencil aria-hidden="true" />
-                      </Button>
+                  {canManage || canApprove ? (
+                    <TableCell className="text-right whitespace-nowrap">
+                      {canApprove ? (
+                        p.attendanceStatus === 'APPROVED' ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Reopen ${p.code}`}
+                            onClick={() => setApproval({ period: p, mode: 'reopen' })}
+                          >
+                            Reopen
+                          </Button>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Approve ${p.code}`}
+                            onClick={() => setApproval({ period: p, mode: 'approve' })}
+                          >
+                            Approve
+                          </Button>
+                        )
+                      ) : null}
+                      {canManage ? (
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${p.code}`}
+                          disabled={p.attendanceStatus === 'APPROVED'}
+                          title={
+                            p.attendanceStatus === 'APPROVED'
+                              ? 'Attendance is approved. Reopen it before editing.'
+                              : undefined
+                          }
+                          onClick={() => setEditing({ period: p })}
+                        >
+                          <Pencil aria-hidden="true" />
+                        </Button>
+                      ) : null}
                     </TableCell>
                   ) : null}
                 </TableRow>
@@ -286,6 +314,14 @@ export function PeriodsPage() {
           </Table>
         </div>
       )}
+
+      {approval ? (
+        <PeriodApprovalDialog
+          period={approval.period}
+          mode={approval.mode}
+          onClose={() => setApproval(null)}
+        />
+      ) : null}
 
       <Dialog open={!!editing} onOpenChange={(open) => (open ? undefined : setEditing(null))}>
         <DialogContent className="sm:max-w-lg">

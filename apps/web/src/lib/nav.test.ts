@@ -15,6 +15,10 @@ describe('buildNav', () => {
       'Dashboard',
       'Employees',
       'Import employees',
+      'Import DTR',
+      'Attendance records',
+      'Discrepancies',
+      'Unmatched logs',
       'Schedules',
       'Holidays',
       'Payroll periods',
@@ -28,6 +32,8 @@ describe('buildNav', () => {
     ]);
     const groupOf = (label: string) => items.find((i) => i.label === label)?.group;
     expect(groupOf('Schedules')).toBe('Attendance');
+    expect(groupOf('Import DTR')).toBe('Attendance');
+    expect(groupOf('Discrepancies')).toBe('Attendance');
     expect(groupOf('Payroll periods')).toBe('Attendance');
     expect(groupOf('Holiday pay rules')).toBe('Administration');
   });
@@ -37,6 +43,10 @@ describe('buildNav', () => {
     expect(items.map((i) => i.label)).toEqual([
       'Dashboard',
       'Employees',
+      'Import DTR',
+      'Attendance records',
+      'Discrepancies',
+      'Unmatched logs',
       'Schedules',
       'Holidays',
       'Payroll periods',
@@ -69,6 +79,17 @@ describe('buildNav', () => {
 describe('breadcrumbsFor', () => {
   it('names the attendance setup pages', () => {
     expect(breadcrumbsFor('/attendance/schedules')).toEqual(['Attendance', 'Schedules']);
+    expect(breadcrumbsFor('/attendance/records')).toEqual(['Attendance', 'Attendance records']);
+    expect(breadcrumbsFor('/attendance/discrepancies')).toEqual(['Attendance', 'Discrepancies']);
+    expect(breadcrumbsFor('/attendance/unmatched')).toEqual(['Attendance', 'Unmatched logs']);
+    expect(breadcrumbsFor('/attendance/import/0190a0b0-0000-7000-8000-000000000009')).toEqual([
+      'Attendance',
+      'Import DTR',
+    ]);
+    expect(breadcrumbsFor('/attendance/calendar/0190a0b0-0000-7000-8000-000000000009')).toEqual([
+      'Attendance',
+      'Employee calendar',
+    ]);
     expect(breadcrumbsFor('/attendance/holidays')).toEqual(['Attendance', 'Holidays']);
     expect(breadcrumbsFor('/attendance/periods')).toEqual(['Attendance', 'Payroll periods']);
     expect(breadcrumbsFor('/hr/attendance-policies')).toEqual([
