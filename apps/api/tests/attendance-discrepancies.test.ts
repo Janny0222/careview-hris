@@ -154,6 +154,7 @@ describe('GET /attendance/discrepancies', () => {
       OT_UNAPPROVED: 1,
       NO_SCHEDULE: 1,
       STRAY_LOG: 1,
+      AMBIGUOUS_ATTRIBUTION: 0,
       UNMATCHED_LOG: 1,
     });
     expect(res.body.data[0]).toMatchObject({
@@ -174,6 +175,7 @@ describe('GET /attendance/discrepancies', () => {
       OT_UNAPPROVED: 0,
       NO_SCHEDULE: 1,
       STRAY_LOG: 0,
+      AMBIGUOUS_ATTRIBUTION: 0,
       UNMATCHED_LOG: 1,
     });
     const page2 = await discrepancies(`from=${D}&to=${D4}&page=2&pageSize=3`);
@@ -513,6 +515,7 @@ describe('period attendance approval', () => {
         OT_UNAPPROVED: 0,
         NO_SCHEDULE: 0,
         STRAY_LOG: 0,
+        AMBIGUOUS_ATTRIBUTION: 0,
         UNMATCHED_LOG: 1,
       },
     });
@@ -747,5 +750,66 @@ describe('period attendance approval', () => {
       }),
     ).rejects.toMatchObject({ code: 'RECORDS_CHANGING' });
     expect((await periodOf(app, hr, other.id)).attendanceStatus).toBe('OPEN');
+  });
+});
+
+describe('final review fixes: ambiguous attribution (I3) and contradicted resolutions (M2)', () => {
+  it('untyped rest-day punches after a night shift put the night day in review as AMBIGUOUS_ATTRIBUTION', async () => {
+    const e = await hireEmployee(fx, no());
+    await assignSchedule(
+      'EMPLOYEE',
+      e,
+      await createSchedule(app, admin, '22:00', '07:00', '02:00'),
+    );
+    const D5 = '2026-12-05'; // Saturday: a rest day
+    // Review probe: Friday night shift, then untyped punches that may be Saturday rest-day work.
+    await insertLog(e, `${D4}T21:58`, null);
+    await insertLog(e, `${D5}T07:01`, null);
+    await insertLog(e, `${D5}T09:00`, null);
+    await insertLog(e, `${D5}T15:00`, null);
+    await processDays([e], D4, D5);
+
+    const night = await recordOn(e, D4);
+    expect(night).toMatchObject({ status: 'PENDING_REVIEW' });
+    expect(night!.flags).toContain('AMBIGUOUS_ATTRIBUTION');
+    expect(await kindsOf(e, D4)).toContain('AMBIGUOUS_ATTRIBUTION');
+    const res = await discrepancies(`from=${D4}&to=${D4}&kind=AMBIGUOUS_ATTRIBUTION`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.counts.AMBIGUOUS_ATTRIBUTION).toBe(1);
+    expect(res.body.data).toHaveLength(1);
+
+    const accepted = await resolve({ employeeId: e, workDate: D4, kind: 'ACCEPT_AS_IS' });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    expect(await kindsOf(e, D4)).not.toContain('AMBIGUOUS_ATTRIBUTION');
+    expect(await recordOn(e, D4)).toMatchObject({ status: 'OK' });
+  });
+
+  it('MARK_ABSENT contradicted by logs that arrive later keeps the day PENDING_REVIEW and in the queue', async () => {
+    const e = await hireEmployee(fx, no());
+    await processDays([e], D, D);
+    const marked = await resolve({ employeeId: e, workDate: D, kind: 'MARK_ABSENT' });
+    expect(marked.status, JSON.stringify(marked.body)).toBe(201);
+    expect(await recordOn(e, D)).toMatchObject({ status: 'OK', flags: ['NO_LOGS', 'ABSENT'] });
+    expect(await kindsOf(e, D)).toEqual([]);
+
+    // A late import brings a complete day.
+    await insertLog(e, `${D}T08:00`, 'IN');
+    await insertLog(e, `${D}T17:00`, 'OUT');
+    await processDays([e], D, D);
+    const after = await recordOn(e, D);
+    expect(after).toMatchObject({ status: 'PENDING_REVIEW' });
+    expect(after!.flags).toEqual(expect.arrayContaining(['PRESENT', 'ABSENT']));
+    expect(await kindsOf(e, D)).toContain('PENDING_REVIEW');
+
+    // Replacing it with ACCEPT_AS_IS settles the day.
+    const accepted = await resolve({
+      employeeId: e,
+      workDate: D,
+      kind: 'ACCEPT_AS_IS',
+      replace: true,
+    });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    expect(await recordOn(e, D)).toMatchObject({ status: 'OK' });
+    expect(await kindsOf(e, D)).toEqual([]);
   });
 });

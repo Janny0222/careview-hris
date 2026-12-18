@@ -3,4 +3,4 @@
  * day: the API folds it into each record's input hash, so "Process range" re-applies the fix to
  * every unlocked record instead of skipping it as unchanged.
  */
-export const ATTENDANCE_ENGINE_VERSION = 1;
+export const ATTENDANCE_ENGINE_VERSION = 2;

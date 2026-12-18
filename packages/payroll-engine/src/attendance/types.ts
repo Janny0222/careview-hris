@@ -17,6 +17,7 @@ export type AttendanceFlag =
   | 'INFERRED_TYPES'
   | 'STRAY_LOG'
   | 'NO_SCHEDULE'
+  | 'AMBIGUOUS_ATTRIBUTION'
   | 'REST_DAY'
   | 'REST_DAY_WORKED'
   | 'HOLIDAY'

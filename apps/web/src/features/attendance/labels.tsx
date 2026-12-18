@@ -67,6 +67,7 @@ export const FLAG_SPECS: Record<AttendanceFlag, FlagSpec> = {
   INFERRED_TYPES: { label: 'In/out inferred', tone: 'neutral', icon: CircleDashed },
   STRAY_LOG: { label: 'Stray log', tone: 'warning', icon: AlertTriangle },
   NO_SCHEDULE: { label: 'No schedule', tone: 'warning', icon: AlertTriangle },
+  AMBIGUOUS_ATTRIBUTION: { label: 'Unclear work day', tone: 'warning', icon: AlertTriangle },
   REST_DAY: { label: 'Rest day', tone: 'neutral', icon: CircleDashed },
   REST_DAY_WORKED: { label: 'Rest day worked', tone: 'progress', icon: Info },
   HOLIDAY: { label: 'Holiday', tone: 'progress', icon: CalendarHeart },
@@ -85,6 +86,7 @@ const HEADLINE_ORDER: AttendanceFlag[] = [
   'NO_LOGS',
   'NO_SCHEDULE',
   'STRAY_LOG',
+  'AMBIGUOUS_ATTRIBUTION',
   'LATE',
   'UNDERTIME',
   'OVERBREAK',
@@ -166,6 +168,7 @@ export const KIND_LABELS: Record<DiscrepancyKind | 'UNMATCHED_LOG', string> = {
   OT_UNAPPROVED: 'Unapproved OT',
   NO_SCHEDULE: 'No schedule',
   STRAY_LOG: 'Stray log',
+  AMBIGUOUS_ATTRIBUTION: 'Unclear work day',
   UNMATCHED_LOG: 'Unmatched logs',
 };
 

@@ -11,7 +11,7 @@ import {
 
 /**
  * The discrepancy queue (Task 10): records on unlocked dates (an OPEN period or none) whose
- * status is PENDING_REVIEW or that carry OT_UNAPPROVED, NO_SCHEDULE or STRAY_LOG, unless the
+ * status is PENDING_REVIEW or that carry OT_UNAPPROVED, NO_SCHEDULE, STRAY_LOG or AMBIGUOUS_ATTRIBUTION, unless the
  * day's resolution clears that kind (DISCREPANCY_CLEARED_BY). Unmatched logs (no employee) in the
  * range are a count only.
  */

@@ -23,6 +23,8 @@ describe('golden attendance cases G1-G22', () => {
         shift: c.shift,
         logs: dayLogs,
         strayLogs: stray,
+        contestedLogIds: attributed.contested,
+        logIdsAfterResolution: [],
         voidedLogIds: [],
         holidays: c.holidays,
         declaredBreakMinutes: c.declaredBreakMinutes,

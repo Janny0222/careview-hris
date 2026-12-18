@@ -513,6 +513,8 @@ function checkRecords(
           shift: shiftFor(employeeNo, workDate),
           logs: dayLogs,
           strayLogs: [],
+          contestedLogIds: attributed.contested,
+          logIdsAfterResolution: [],
           voidedLogIds: [],
           holidays: [],
           declaredBreakMinutes: declaredBreak.get(workDate) ?? null,

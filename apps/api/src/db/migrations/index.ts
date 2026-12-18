@@ -23,6 +23,7 @@ import * as m0021 from './0021-pay-rule-editors.ts';
 import * as m0022 from './0022-attendance.ts';
 import * as m0023 from './0023-dtr-imports.ts';
 import * as m0024 from './0024-attendance-corrections.ts';
+import * as m0025 from './0025-attendance-ambiguous-flag.ts';
 
 type MigrationFn = (params: { context: QueryInterface }) => Promise<void>;
 
@@ -62,4 +63,5 @@ export const migrations: readonly MigrationModule[] = [
   { ...m0022, name: '0022-attendance.ts' },
   { ...m0023, name: '0023-dtr-imports.ts' },
   { ...m0024, name: '0024-attendance-corrections.ts' },
+  { ...m0025, name: '0025-attendance-ambiguous-flag.ts' },
 ];

@@ -12,6 +12,8 @@ const base = (over: Partial<ProcessDayInput> = {}): ProcessDayInput => ({
   shift: GOLDEN_SHIFTS.FIXED,
   logs: [],
   strayLogs: [],
+  contestedLogIds: [],
+  logIdsAfterResolution: [],
   voidedLogIds: [],
   holidays: [],
   declaredBreakMinutes: null,
@@ -251,6 +253,31 @@ describe('processDay break, flex and ND corrections', () => {
     });
   });
 
+  describe('paid night break with logged gaps and a declared break (I1)', () => {
+    const night = {
+      ...GOLDEN_SHIFTS.NIGHT,
+      day: { ...GOLDEN_SHIFTS.NIGHT.day, breakPaid: true },
+    };
+    const logs = [
+      log('a', '22:00', 'IN'),
+      log('b', '01:00', 'OUT', next),
+      log('c', '01:30', 'IN', next),
+      log('d', '07:00', 'OUT', next),
+    ];
+
+    it('declared at or under the paid break: the logged gap is on the clock for ND too (540 / 480)', () => {
+      for (const declared of [0, 30, 60]) {
+        const r = processDay(base({ shift: night, logs, declaredBreakMinutes: declared }));
+        expect({ declared, ...pick(r) }).toMatchObject({ declared, worked: 540, nd: 480 });
+      }
+    });
+
+    it('declared over the paid break: the unpaid excess comes off worked and ND (510 / 450)', () => {
+      const r = processDay(base({ shift: night, logs, declaredBreakMinutes: 90 }));
+      expect(pick(r)).toMatchObject({ worked: 510, nd: 450 });
+    });
+  });
+
   it('BLOCK rounding with a block of 0 behaves as EXACT', () => {
     const policy = {
       ...GOLDEN_POLICY,
@@ -288,5 +315,138 @@ describe('dayType', () => {
     expect(dayType(false, [{ id: '1', type: 'SPECIAL_WORKING' }])).toBe('SPECIAL_WORKING');
     expect(dayType(true, [{ id: '1', type: 'SPECIAL_WORKING' }])).toBe('REST_DAY');
     expect(dayType(false, [{ id: '1', type: 'LOCAL' }])).toBe('ORDINARY');
+  });
+});
+
+describe('processDay OT candidate counts only worked time after the shift end (I4)', () => {
+  it('08-17 shift with pairs 08-17 and 19-21 gives an OT candidate of 120', () => {
+    const logs = [
+      log('a', '08:00', 'IN'),
+      log('b', '17:00', 'OUT'),
+      log('c', '19:00', 'IN'),
+      log('d', '21:00', 'OUT'),
+    ];
+    const r = processDay(base({ logs }));
+    expect(r.otCandidateMin).toBe(120);
+    expect(r.flags).toContain('OT_UNAPPROVED');
+  });
+
+  it('a short late pair after a long gap counts only its own minutes (21:45-23:00 gives 75)', () => {
+    const logs = [
+      log('a', '08:00', 'IN'),
+      log('b', '17:00', 'OUT'),
+      log('c', '21:45', 'IN'),
+      log('d', '23:00', 'OUT'),
+    ];
+    expect(processDay(base({ logs })).otCandidateMin).toBe(75);
+  });
+
+  it('a pair straddling the shift end counts only the part after it', () => {
+    const logs = [
+      log('a', '08:00', 'IN'),
+      log('b', '12:00', 'OUT'),
+      log('c', '13:00', 'IN'),
+      log('d', '18:00', 'OUT'),
+    ];
+    expect(processDay(base({ logs })).otCandidateMin).toBe(60);
+  });
+
+  it('flexible shift: OT is worked time after the computed end', () => {
+    // FLEX: in at 08:00, expected 480 plus the unpaid 60 break, so the computed end is 17:00.
+    const logs = [
+      log('a', '08:00', 'IN'),
+      log('b', '17:00', 'OUT'),
+      log('c', '18:00', 'IN'),
+      log('d', '19:00', 'OUT'),
+    ];
+    expect(processDay(base({ shift: GOLDEN_SHIFTS.FLEX, logs })).otCandidateMin).toBe(60);
+  });
+});
+
+describe('processDay ambiguous attribution (I3)', () => {
+  it('a contested log adds AMBIGUOUS_ATTRIBUTION and forces review, minutes still computed', () => {
+    const logs = [log('a', '08:00'), log('b', '17:00')];
+    const r = processDay(base({ logs, contestedLogIds: ['b'] }));
+    expect(r.flags).toContain('AMBIGUOUS_ATTRIBUTION');
+    expect(r.status).toBe('PENDING_REVIEW');
+    expect(r.workedMin).toBe(480);
+  });
+
+  it('a contested id that is not among the day logs changes nothing', () => {
+    const r = processDay(base({ logs: dayLogs, contestedLogIds: ['elsewhere'] }));
+    expect(r.flags).not.toContain('AMBIGUOUS_ATTRIBUTION');
+    expect(r.status).toBe('OK');
+  });
+
+  it('a voided contested log no longer forces review', () => {
+    const logs = [log('a', '08:00'), log('b', '17:00'), log('x', '23:00')];
+    const r = processDay(base({ logs, contestedLogIds: ['x'], voidedLogIds: ['x'] }));
+    expect(r.flags).not.toContain('AMBIGUOUS_ATTRIBUTION');
+  });
+
+  it('a resolution settles an ambiguous day', () => {
+    const logs = [log('a', '08:00'), log('b', '17:00')];
+    const r = processDay(
+      base({
+        logs,
+        contestedLogIds: ['b'],
+        resolution: { kind: 'ACCEPT_AS_IS', reason: 'x'.repeat(10) },
+      }),
+    );
+    expect(r.flags).toEqual(expect.arrayContaining(['AMBIGUOUS_ATTRIBUTION', 'ACCEPTED']));
+    expect(r.status).toBe('OK');
+  });
+});
+
+describe('processDay resolution contradicted by later logs (M2)', () => {
+  const reason = 'x'.repeat(10);
+  const late = { logIdsAfterResolution: ['b'] };
+
+  it('MARK_ABSENT with paired logs stored after it stays PENDING_REVIEW', () => {
+    const r = processDay(
+      base({ logs: dayLogs, ...late, resolution: { kind: 'MARK_ABSENT', reason } }),
+    );
+    expect(r.flags).toEqual(expect.arrayContaining(['PRESENT', 'ABSENT']));
+    expect(r.status).toBe('PENDING_REVIEW');
+  });
+
+  it('EXCUSED with paired logs stored after it stays PENDING_REVIEW', () => {
+    const r = processDay(base({ logs: dayLogs, ...late, resolution: { kind: 'EXCUSED', reason } }));
+    expect(r.flags).toEqual(expect.arrayContaining(['PRESENT', 'EXCUSED']));
+    expect(r.status).toBe('PENDING_REVIEW');
+  });
+
+  it('a resolution set on a day already present (no later logs) is OK (F22)', () => {
+    for (const kind of ['MARK_ABSENT', 'EXCUSED'] as const) {
+      expect(processDay(base({ logs: dayLogs, resolution: { kind, reason } })).status).toBe('OK');
+    }
+  });
+
+  it('a later log that does not pair (INCOMPLETE) does not contradict', () => {
+    const r = processDay(
+      base({
+        logs: [log('b', '08:00', 'IN')],
+        ...late,
+        resolution: { kind: 'MARK_ABSENT', reason },
+      }),
+    );
+    expect(r.status).toBe('OK');
+  });
+
+  it('MARK_ABSENT on a day without logs is OK', () => {
+    const r = processDay(base({ resolution: { kind: 'MARK_ABSENT', reason } }));
+    expect(r.flags).toEqual(['NO_LOGS', 'ABSENT']);
+    expect(r.status).toBe('OK');
+  });
+
+  it('ACCEPT_AS_IS on a present day is OK', () => {
+    const r = processDay(
+      base({
+        logs: dayLogs,
+        strayLogs: [log('s', '02:00', 'IN')],
+        resolution: { kind: 'ACCEPT_AS_IS', reason },
+      }),
+    );
+    expect(r.status).toBe('OK');
   });
 });

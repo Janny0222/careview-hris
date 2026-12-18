@@ -24,6 +24,12 @@ export interface AttributionResult {
   byDate: Map<string, AttendanceLog[]>;
   /** Logs outside every shift window (`OUTSIDE_WINDOW`), time-ordered. */
   stray: AttendanceLog[];
+  /**
+   * Ids of untyped logs that went to a workday's overtime tail (past end + tolerance) while a
+   * rest-day window also contained them: they may be rest-day work, so the day needs review
+   * (`AMBIGUOUS_ATTRIBUTION`) instead of silently counting them as overtime. Time-ordered.
+   */
+  contested: string[];
 }
 
 /**
@@ -52,18 +58,21 @@ export function attributeLogs(
 
   const byDate = new Map<string, AttendanceLog[]>();
   const stray: AttendanceLog[] = [];
+  const contested: string[] = [];
 
   const ordered = logs
     .map((log) => ({ log, t: toSecond(log.at) }))
     .sort((a, b) => a.t - b.t || a.log.id.localeCompare(b.log.id));
 
   for (const { log, t } of ordered) {
-    let best: { workDate: string; tier: number; distance: number } | null = null;
+    let best: { workDate: string; tier: number; distance: number; tail: boolean } | null = null;
+    let restClaim = false;
     for (const c of candidates) {
       // Workday windows are [start - tolerance, end + OT tail]; a rest day is the calendar day +- tolerance.
       const before = tolSec;
       const after = c.isRestDay ? tolSec : tailSec;
       if (t < c.start - before || t > c.end + after) continue;
+      if (c.isRestDay) restClaim = true;
       // Containment in a workday span wins outright; then any workday window beats every rest
       // day window; between equals the nearer edge decides.
       const inside = !c.isRestDay && t >= c.start && t <= c.end;
@@ -74,16 +83,19 @@ export function attributeLogs(
       const distance = inside ? -1 : Math.min(Math.abs(t - c.start), Math.abs(t - c.end));
       // Candidates are ordered earliest first, so a strict < keeps the earlier shift on ties.
       if (best === null || tier < best.tier || (tier === best.tier && distance < best.distance)) {
-        best = { workDate: c.workDate, tier, distance };
+        // Pure OT tail: past the shift's own window (end + tolerance), reachable only by the tail.
+        const tail = !c.isRestDay && t > c.end + tolSec;
+        best = { workDate: c.workDate, tier, distance, tail };
       }
     }
     if (best === null) {
       stray.push(log);
       continue;
     }
+    if (best.tail && log.type === null && restClaim) contested.push(log.id);
     const list = byDate.get(best.workDate);
     if (list) list.push(log);
     else byDate.set(best.workDate, [log]);
   }
-  return { byDate, stray };
+  return { byDate, stray, contested };
 }

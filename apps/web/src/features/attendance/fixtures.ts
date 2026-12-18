@@ -192,6 +192,7 @@ export const DISCREPANCIES: DiscrepancyList = {
     OT_UNAPPROVED: 1,
     NO_SCHEDULE: 0,
     STRAY_LOG: 0,
+    AMBIGUOUS_ATTRIBUTION: 0,
     UNMATCHED_LOG: 2,
   },
 };

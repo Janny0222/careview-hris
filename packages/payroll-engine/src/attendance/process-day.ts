@@ -33,6 +33,10 @@ export interface ProcessDayInput {
   logs: AttendanceLog[];
   /** Logs `attributeLogs` found outside every window and assigned to this date for review. */
   strayLogs: AttendanceLog[];
+  /** `attributeLogs` contested ids (any date); those among this day's live logs force review. */
+  contestedLogIds: string[];
+  /** Ids of this day's logs stored after its resolution was set (new evidence). */
+  logIdsAfterResolution: string[];
   voidedLogIds: string[];
   holidays: HolidayRef[];
   /** Format B declared break; replaces the gap-derived break when present. */
@@ -55,6 +59,7 @@ const FLAG_ORDER: AttendanceFlag[] = [
   'INFERRED_TYPES',
   'STRAY_LOG',
   'NO_SCHEDULE',
+  'AMBIGUOUS_ATTRIBUTION',
   'REST_DAY',
   'REST_DAY_WORKED',
   'HOLIDAY',
@@ -71,6 +76,12 @@ const RESOLUTION_FLAG = {
   ACCEPT_AS_IS: 'ACCEPTED',
   ACCEPT_UNAPPROVED_OT: 'OT_ACCEPTED',
 } as const satisfies Record<DayResolution['kind'], AttendanceFlag>;
+
+/** Resolutions that paired logs contradict: the day stays PENDING_REVIEW (see `processDay`). */
+const CONTRADICTED_BY_PRESENCE: ReadonlySet<DayResolution['kind']> = new Set([
+  'MARK_ABSENT',
+  'EXCUSED',
+]);
 
 interface Metrics {
   workedMin: number;
@@ -194,11 +205,14 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
     if (input.declaredBreakMinutes !== null) {
       // Gaps inside the shift are on the clock; the declared unpaid break (centred where the
       // scheduled window sits) comes off, clipped to the covered time.
-      if (spans && declaredUnpaid > 0) {
+      // Like worked time, the logged gaps count even when nothing comes off (paid break).
+      if (spans) {
         const clock = [...pairs, ...gapIntervals(pairs, bounds)];
-        const centre = (window.start + window.end) / 2;
-        const start = Math.floor(centre - declaredUnpaid / 2);
-        covered = subtractAll(clock, { start, end: start + declaredUnpaid });
+        if (declaredUnpaid > 0) {
+          const centre = (window.start + window.end) / 2;
+          const start = Math.floor(centre - declaredUnpaid / 2);
+          covered = subtractAll(clock, { start, end: start + declaredUnpaid });
+        } else covered = clock;
       }
     } else if (deduction > 0) {
       covered = removeWithin(pairs, window, deduction);
@@ -212,7 +226,12 @@ function computeMetrics(input: ProcessDayInput, pairs: Interval[]): Metrics {
     lateMin,
     undertimeMin,
     breakMin,
-    otCandidateMin: otMinutes(lastOut - shiftEnd, policy, otEligible),
+    // Worked time after the shift end only: a gap between post-shift pairs is not overtime.
+    otCandidateMin: otMinutes(
+      pairs.reduce((sum, p) => sum + overlapMinutes(p, { start: shiftEnd, end: lastOut }), 0),
+      policy,
+      otEligible,
+    ),
     ndMin: nd,
     ndOtMin: ndOt,
     overbreak: overbreakMin > 0,
@@ -264,15 +283,24 @@ export function processDay(input: ProcessDayInput): DailyAttendanceResult {
   const otApprovedMin = input.approvedOt?.minutes ?? 0;
   if (metrics.otCandidateMin > 0 && otApprovedMin === 0) flags.add('OT_UNAPPROVED');
   if (input.strayLogs.length > 0) flags.add('STRAY_LOG');
+  const contested = new Set(input.contestedLogIds);
+  if (kept.some((l) => contested.has(l.id))) flags.add('AMBIGUOUS_ATTRIBUTION');
 
   let review =
     paired.problem !== null ||
     flags.has('NO_LOGS') ||
     flags.has('STRAY_LOG') ||
-    flags.has('NO_SCHEDULE');
+    flags.has('NO_SCHEDULE') ||
+    flags.has('AMBIGUOUS_ATTRIBUTION');
   if (resolution !== null) {
     flags.add(RESOLUTION_FLAG[resolution.kind]);
-    review = false;
+    // An absence or excuse contradicted by paired logs that arrived after it was set still
+    // needs a person: the day cannot be both absent and worked.
+    const late = new Set(input.logIdsAfterResolution);
+    review =
+      CONTRADICTED_BY_PRESENCE.has(resolution.kind) &&
+      flags.has('PRESENT') &&
+      kept.some((l) => late.has(l.id));
   }
 
   return {

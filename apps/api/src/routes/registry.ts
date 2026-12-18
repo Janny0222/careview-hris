@@ -807,7 +807,7 @@ export const routeRegistry: readonly RouteSpec[] = [
     docs: {
       summary: 'The discrepancy queue of a period (periodId) or a date range (max 62 days)',
       description:
-        'Days on unlocked dates whose record is PENDING_REVIEW or flagged OT_UNAPPROVED, NO_SCHEDULE or STRAY_LOG, unless the day resolution clears that kind (ACCEPT_AS_IS clears all; ACCEPT_UNAPPROVED_OT only OT_UNAPPROVED; MARK_ABSENT and EXCUSED all but OT_UNAPPROVED). Each row lists its kinds. Besides data and meta: range and counts per kind (ignoring the kind filter) plus UNMATCHED_LOG, the live logs without an employee dated in the range (a count only, never filtered by branch).',
+        'Days on unlocked dates whose record is PENDING_REVIEW or flagged OT_UNAPPROVED, NO_SCHEDULE, STRAY_LOG or AMBIGUOUS_ATTRIBUTION, unless the day resolution clears that kind (ACCEPT_AS_IS clears all; ACCEPT_UNAPPROVED_OT only OT_UNAPPROVED; MARK_ABSENT and EXCUSED all but OT_UNAPPROVED, and they do not clear PENDING_REVIEW when paired logs contradict them). Each row lists its kinds. Besides data and meta: range and counts per kind (ignoring the kind filter) plus UNMATCHED_LOG, the live logs without an employee dated in the range (a count only, never filtered by branch).',
       query: listDiscrepanciesQuerySchema,
       response: listEnvelope,
     },

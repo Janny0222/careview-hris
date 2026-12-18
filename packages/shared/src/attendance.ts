@@ -12,6 +12,7 @@ export const ATTENDANCE_FLAGS = [
   'INFERRED_TYPES',
   'STRAY_LOG',
   'NO_SCHEDULE',
+  'AMBIGUOUS_ATTRIBUTION',
   'REST_DAY',
   'REST_DAY_WORKED',
   'HOLIDAY',
@@ -66,6 +67,7 @@ export const DISCREPANCY_KINDS = [
   'OT_UNAPPROVED',
   'NO_SCHEDULE',
   'STRAY_LOG',
+  'AMBIGUOUS_ATTRIBUTION',
 ] as const;
 export type DiscrepancyKind = (typeof DISCREPANCY_KINDS)[number];
 
@@ -79,6 +81,7 @@ export const DISCREPANCY_CLEARED_BY: Record<DiscrepancyKind, readonly Resolution
   OT_UNAPPROVED: ['ACCEPT_AS_IS', 'ACCEPT_UNAPPROVED_OT'],
   NO_SCHEDULE: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
   STRAY_LOG: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
+  AMBIGUOUS_ATTRIBUTION: ['ACCEPT_AS_IS', 'MARK_ABSENT', 'EXCUSED'],
 };
 
 /** The counts key for unmatched logs (no employee) in a discrepancy range: a count only. */

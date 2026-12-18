@@ -202,11 +202,12 @@ export function createProcessService(
     logs: AttendanceLog[],
     shifts: ShiftInstance[],
     periodsInForce: readonly PolicyPeriod[],
-  ): { byDate: Map<string, AttendanceLog[]>; stray: AttendanceLog[] } {
+  ): { byDate: Map<string, AttendanceLog[]>; stray: AttendanceLog[]; contested: Set<string> } {
     const byDate = new Map<string, AttendanceLog[]>();
     const stray: AttendanceLog[] = [];
+    const contested = new Set<string>();
     const fallback = periodsInForce[0]?.policy;
-    if (logs.length === 0 || !fallback) return { byDate, stray };
+    if (logs.length === 0 || !fallback) return { byDate, stray, contested };
     const policyOfLog = (l: AttendanceLog) =>
       policyOn(periodsInForce, l.at.slice(0, 10)) ?? fallback;
     for (const group of groupBy(logs, (l) => String(policyOfLog(l).version)).values()) {
@@ -217,10 +218,11 @@ export function createProcessService(
         else byDate.set(date, [...list]);
       }
       stray.push(...r.stray);
+      for (const id of r.contested) contested.add(id);
     }
     for (const list of byDate.values()) list.sort(byTime);
     stray.sort(byTime);
-    return { byDate, stray };
+    return { byDate, stray, contested };
   }
 
   /**
@@ -431,7 +433,8 @@ export function createProcessService(
       }
       const employeeLogs = logsByEmployee.get(employeeId) ?? [];
       const voided = new Set(employeeLogs.filter((l) => l.voided).map((l) => l.id));
-      const { byDate, stray } = attribute(
+      const storedUs = new Map(employeeLogs.map((l) => [l.id, l.storedUs]));
+      const { byDate, stray, contested } = attribute(
         employeeLogs.map(toEngineLog),
         extDates.map((d) => shifts.get(shiftKey(employeeId, d)) ?? unscheduled(d)),
         policyPeriods,
@@ -483,6 +486,14 @@ export function createProcessService(
         const voidedIds = [...dayLogs, ...dayStray]
           .filter((l) => voided.has(l.id))
           .map((l) => l.id);
+        // Contested depends on the neighbouring day's shift too, so it is part of the hash.
+        const contestedIds = dayLogs.filter((l) => contested.has(l.id)).map((l) => l.id);
+        // Logs stored after the day's resolution (a preview log is not stored yet): new evidence.
+        const afterResolution = dayResolution
+          ? dayLogs
+              .filter((l) => (storedUs.get(l.id) ?? Infinity) > dayResolution.storedUs)
+              .map((l) => l.id)
+          : [];
         const payrollPeriodId = periodOn(workDate);
 
         const inputHash = sha256(
@@ -491,6 +502,8 @@ export function createProcessService(
             logs: dayLogs,
             stray: dayStray.map((l) => l.id),
             voided: voidedIds.sort(),
+            contested: contestedIds,
+            afterResolution,
             holidays: dayHolidays,
             declared,
             resolution: dayResolution && { id: dayResolution.id, kind: dayResolution.kind },
@@ -510,6 +523,8 @@ export function createProcessService(
           shift,
           logs: dayLogs,
           strayLogs: liveStray,
+          contestedLogIds: contestedIds,
+          logIdsAfterResolution: afterResolution,
           voidedLogIds: voidedIds,
           holidays: dayHolidays,
           declaredBreakMinutes: declared,

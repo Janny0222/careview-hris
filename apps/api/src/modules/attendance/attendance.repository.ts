@@ -41,6 +41,8 @@ export interface EngineLogRow {
   type: 'IN' | 'OUT' | null;
   source: 'IMPORT' | 'MANUAL' | 'CORRECTION';
   voided: boolean;
+  /** When the log was stored, microseconds since the epoch; absent: not stored yet (preview). */
+  storedUs?: number;
 }
 
 export interface ExistingRecordRow {
@@ -127,6 +129,9 @@ export interface LogVoidDto {
 const VOID_SELECT = `log_id AS "logId", reason, voided_by AS "voidedBy",
   ${manilaIso('created_at')} AS "createdAt"`;
 
+/** A timestamptz column as microseconds since the epoch (a JS number, exact to 2^53). */
+const STORED_US = (col: string) => `floor(extract(epoch FROM ${col}) * 1000000)::float8`;
+
 /** A day in the discrepancy queue. */
 export interface DiscrepancyDto {
   recordId: string;
@@ -142,16 +147,31 @@ export interface DiscrepancyDto {
 }
 
 /** Flags that make a day PENDING_REVIEW when it has no resolution (the engine's review rule). */
-const REVIEW_FLAGS = ['INCOMPLETE', 'SEQUENCE_ERROR', 'NO_LOGS', 'STRAY_LOG', 'NO_SCHEDULE'];
+const REVIEW_FLAGS = [
+  'INCOMPLETE',
+  'SEQUENCE_ERROR',
+  'NO_LOGS',
+  'STRAY_LOG',
+  'NO_SCHEDULE',
+  'AMBIGUOUS_ATTRIBUTION',
+];
 
 const literals = (values: readonly string[]) => values.map((v) => `'${v}'`).join(', ');
+
+/**
+ * Resolutions that paired logs contradict (the engine keeps such a day PENDING_REVIEW): the day
+ * is back in the queue as PENDING_REVIEW although the resolution would otherwise clear it.
+ */
+const CONTRADICTED_BY_PRESENCE = ['MARK_ABSENT', 'EXCUSED'];
 
 /**
  * Records in `[:from, :to]` on unlocked dates (an OPEN period or none) with `kinds`: the
  * discrepancy kinds no resolution of the day clears (DISCREPANCY_CLEARED_BY). A resolution sets
  * the status OK, so PENDING_REVIEW under a resolution that does not clear it (only
- * ACCEPT_UNAPPROVED_OT) is read from the review flags. With `byBranch`, only employees in branch
- * `:branchId` on the record's date (employment history).
+ * ACCEPT_UNAPPROVED_OT) is read from the review flags; an absence or excuse that later paired
+ * logs contradict (PRESENT with status PENDING_REVIEW) is PENDING_REVIEW whatever it clears.
+ * With `byBranch`, only employees in branch `:branchId` on the record's date (employment
+ * history).
  */
 function discrepancySql(byBranch: boolean): string {
   const notCleared = (kind: DiscrepancyKind) =>
@@ -159,14 +179,18 @@ function discrepancySql(byBranch: boolean): string {
   return `SELECT r.id, r.employee_id, r.work_date, r.status, r.flags, r.payroll_period_id,
       res.id AS res_id, res.kind AS res_kind,
       array_remove(ARRAY[
-        CASE WHEN ((res.kind IS NULL AND r.status = 'PENDING_REVIEW')
+        CASE WHEN (((res.kind IS NULL AND r.status = 'PENDING_REVIEW')
             OR (res.kind IS NOT NULL AND r.flags && ARRAY[${literals(REVIEW_FLAGS)}]::text[]))
-          AND ${notCleared('PENDING_REVIEW')} THEN 'PENDING_REVIEW' END,
+          AND ${notCleared('PENDING_REVIEW')})
+          OR (res.kind IN (${literals(CONTRADICTED_BY_PRESENCE)}) AND r.status = 'PENDING_REVIEW'
+            AND 'PRESENT' = ANY(r.flags)) THEN 'PENDING_REVIEW' END,
         CASE WHEN 'OT_UNAPPROVED' = ANY(r.flags) AND ${notCleared('OT_UNAPPROVED')}
           THEN 'OT_UNAPPROVED' END,
         CASE WHEN 'NO_SCHEDULE' = ANY(r.flags) AND ${notCleared('NO_SCHEDULE')}
           THEN 'NO_SCHEDULE' END,
-        CASE WHEN 'STRAY_LOG' = ANY(r.flags) AND ${notCleared('STRAY_LOG')} THEN 'STRAY_LOG' END
+        CASE WHEN 'STRAY_LOG' = ANY(r.flags) AND ${notCleared('STRAY_LOG')} THEN 'STRAY_LOG' END,
+        CASE WHEN 'AMBIGUOUS_ATTRIBUTION' = ANY(r.flags) AND ${notCleared('AMBIGUOUS_ATTRIBUTION')}
+          THEN 'AMBIGUOUS_ATTRIBUTION' END
       ], NULL) AS kinds
     FROM daily_attendance_records r
     LEFT JOIN attendance_day_resolutions res
@@ -244,7 +268,8 @@ export const attendanceRepository = {
   logs(ids: readonly string[], fromTs: string, toTs: string, t?: Transaction) {
     return sequelize.query<EngineLogRow>(
       `SELECT l.id, l.employee_id AS "employeeId", ${manilaLocal('l.logged_at')} AS at,
-         l.log_type AS type, l.source, (v.log_id IS NOT NULL) AS voided
+         l.log_type AS type, l.source, (v.log_id IS NOT NULL) AS voided,
+         ${STORED_US('l.created_at')} AS "storedUs"
        FROM raw_attendance_logs l LEFT JOIN attendance_log_voids v ON v.log_id = l.id
        WHERE l.employee_id IN (:ids) AND l.logged_at >= CAST(:fromTs AS timestamptz)
          AND l.logged_at < CAST(:toTs AS timestamptz)`,
@@ -259,8 +284,10 @@ export const attendanceRepository = {
       workDate: string;
       kind: AttendanceResolutionDto['kind'];
       reason: string;
+      storedUs: number;
     }>(
-      `SELECT id, employee_id AS "employeeId", ${day('work_date')} AS "workDate", kind, reason
+      `SELECT id, employee_id AS "employeeId", ${day('work_date')} AS "workDate", kind, reason,
+         ${STORED_US('created_at')} AS "storedUs"
        FROM attendance_day_resolutions
        WHERE employee_id IN (:ids) AND work_date BETWEEN CAST(:from AS date) AND CAST(:to AS date)`,
       { replacements: { ids: [...ids], from, to }, type: QueryTypes.SELECT, ...tx(t) },

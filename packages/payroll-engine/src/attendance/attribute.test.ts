@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { attributeLogs } from './attribute.ts';
 import { GOLDEN_CASES, GOLDEN_POLICY, GOLDEN_SHIFTS } from './golden.ts';
+import { processDay } from './process-day.ts';
 import type { AttendanceLog, ShiftInstance } from './types.ts';
 
 const log = (id: string, at: string): AttendanceLog => ({ id, at, type: null, source: 'IMPORT' });
@@ -167,5 +168,60 @@ describe('attributeLogs: rest day after an overnight shift', () => {
       expect(ids(r.byDate.get('2026-12-01'))).toEqual(['out']);
       expect(ids(r.byDate.get('2026-12-02'))).toEqual(['in']);
     });
+  });
+});
+
+describe('attributeLogs: contested untyped logs after a night shift (I3)', () => {
+  const night = GOLDEN_SHIFTS.NIGHT; // 2026-12-01 22:00 - 2026-12-02 07:00
+  const rest: ShiftInstance = { ...GOLDEN_SHIFTS.REST, workDate: '2026-12-02' };
+  // Review probe: untyped 21:58, 07:01, 09:00, 15:00 with the next day a rest day.
+  const probe = [
+    log('in', '2026-12-01T21:58:00'),
+    log('out', '2026-12-02T07:01:00'),
+    log('r-in', '2026-12-02T09:00:00'),
+    log('r-out', '2026-12-02T15:00:00'),
+  ];
+
+  it('an untyped log past end + tolerance that a rest day also claims is contested', () => {
+    const r = attributeLogs(probe, [night, rest], GOLDEN_POLICY);
+    expect(ids(r.byDate.get('2026-12-01'))).toEqual(['in', 'out', 'r-in', 'r-out']);
+    // 07:01 and 09:00 are within end + 240 tolerance: the shift's own window, not the OT tail.
+    expect(r.contested).toEqual(['r-out']);
+  });
+
+  it('without a rest-day claimant the OT tail is not contested (G17 next day ordinary)', () => {
+    const c = golden('G17');
+    const next: ShiftInstance = { ...GOLDEN_SHIFTS.FIXED, workDate: '2026-12-02' };
+    expect(attributeLogs(c.logs, [c.shift, next], GOLDEN_POLICY).contested).toEqual([]);
+    expect(attributeLogs(c.logs, [c.shift], GOLDEN_POLICY).contested).toEqual([]);
+  });
+
+  it('review probe end to end: the night shift day is PENDING_REVIEW with AMBIGUOUS_ATTRIBUTION', () => {
+    const r = attributeLogs(probe, [night, rest], GOLDEN_POLICY);
+    const day = processDay({
+      workDate: '2026-12-01',
+      shift: night,
+      logs: r.byDate.get('2026-12-01') ?? [],
+      strayLogs: [],
+      contestedLogIds: r.contested,
+      logIdsAfterResolution: [],
+      voidedLogIds: [],
+      holidays: [],
+      declaredBreakMinutes: null,
+      leave: null,
+      approvedOt: null,
+      resolution: null,
+      policy: GOLDEN_POLICY,
+    });
+    expect(day.flags).toContain('AMBIGUOUS_ATTRIBUTION');
+    expect(day.status).toBe('PENDING_REVIEW');
+  });
+
+  it('typed logs are never contested', () => {
+    const typed = probe.map((l, i) => ({
+      ...l,
+      type: i % 2 === 0 ? ('IN' as const) : ('OUT' as const),
+    }));
+    expect(attributeLogs(typed, [night, rest], GOLDEN_POLICY).contested).toEqual([]);
   });
 });
