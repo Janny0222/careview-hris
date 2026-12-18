@@ -8607,6 +8607,55 @@
         }
       }
     },
+    "/api/v1/me/attendance/current-period": {
+      "get": {
+        "summary": "The payroll period covering today (Asia/Manila), for the portal cutoff tile",
+        "description": "Answers { period: { id, startDate, endDate, status } } for any status, or { period: null } when no period covers today. Nothing else about the period (pay date, frequency, approver) is shown to an employee.",
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "x-permission": "self:attendance",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden (permission or CSRF)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/attendance/corrections": {
       "post": {
         "summary": "File a correction request for one own work date (optional proof file)",

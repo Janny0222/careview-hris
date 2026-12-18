@@ -951,6 +951,16 @@ export const routeRegistry: readonly RouteSpec[] = [
       response: listEnvelope,
     },
   },
+  {
+    method: 'GET',
+    path: '/api/v1/me/attendance/current-period',
+    permission: 'self:attendance',
+    docs: {
+      summary: 'The payroll period covering today (Asia/Manila), for the portal cutoff tile',
+      description:
+        'Answers { period: { id, startDate, endDate, status } } for any status, or { period: null } when no period covers today. Nothing else about the period (pay date, frequency, approver) is shown to an employee.',
+    },
+  },
   // The employee's own correction requests. A request :id is always looked up with
   // employee_id = the session's employee: another employee's request is 404, never 403.
   {

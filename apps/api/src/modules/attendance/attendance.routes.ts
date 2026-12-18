@@ -49,6 +49,7 @@ export function ownAttendanceRoutes(
 ): void {
   const k = correctionsController(corrections);
   r.get('/attendance', attendanceController(service).ownRecords);
+  r.get('/attendance/current-period', attendanceController(service).ownCurrentPeriod);
   r.post('/attendance/corrections', singleUpload('proof', CORRECTION_PROOF_MAX_BYTES), k.create);
   r.get('/attendance/corrections', k.listOwn);
   r.post('/attendance/corrections/:id/cancel', k.cancel);

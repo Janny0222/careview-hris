@@ -58,7 +58,10 @@ export function attendanceController(service: AttendanceService) {
     const query = parseOrThrow(ownAttendanceQuerySchema, req.query);
     res.json({ data: await service.ownRecords(actorId(req), query) });
   };
-  return { listRecords, recordDetail, process, manualLogs, ownRecords };
+  const ownCurrentPeriod: RequestHandler = async (_req, res) => {
+    res.json({ period: await service.ownCurrentPeriod() });
+  };
+  return { listRecords, recordDetail, process, manualLogs, ownRecords, ownCurrentPeriod };
 }
 
 /** The discrepancy queue: its list, day resolutions and log voids. */

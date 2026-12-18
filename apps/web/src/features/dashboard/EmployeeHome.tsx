@@ -3,8 +3,8 @@ import { Link } from 'react-router';
 import { EmptyState, FormAlert, InlineLoader } from '@/components/app/common';
 import { usePermission } from '@/features/auth/api';
 import { time12 } from '@/features/attendance/labels';
-import { cutoffOf, summariseCutoff } from '@/features/me/cutoff';
-import { useOwnRecords } from '@/features/me/api';
+import { useOwnCurrentPeriod, useOwnRecords } from '@/features/me/api';
+import { summariseCutoff } from '@/features/me/cutoff';
 import { ownDocumentDownloadPath, useOwnDocuments, useOwnProfile } from '@/features/employees/api';
 import { Detail, EmployeeStatusBadge } from '@/features/employees/shared';
 import { CATEGORY_LABELS, DownloadAction, ScanBadge } from '@/features/employees/tabs/DocumentsTab';
@@ -111,23 +111,28 @@ function MyDocuments() {
   );
 }
 
-/** Today's in and out, and the current cutoff so far, from the employee's own records. */
+/**
+ * Today's in and out, and the current payroll period so far, from the employee's own records.
+ * The period comes from the API; with none covering today the tile says so (never a guessed range).
+ */
 function AttendanceTiles() {
   const today = todayManila();
-  const cutoff = cutoffOf(today);
-  const records = useOwnRecords(cutoff.from, cutoff.to);
-  const todays = records.data?.find((r) => r.workDate === today);
-  const summary = summariseCutoff(records.data ?? []);
-  const unlinked = records.isError && toApiError(records.error).status === 404;
+  const todayQuery = useOwnRecords(today, today);
+  const period = useOwnCurrentPeriod();
+  const range = period.data ?? null;
+  const cutoff = useOwnRecords(range?.startDate ?? '', range?.endDate ?? '', range !== null);
+  const todays = todayQuery.data?.find((r) => r.workDate === today);
+  const summary = summariseCutoff(cutoff.data ?? []);
+  const unlinked = todayQuery.isError && toApiError(todayQuery.error).status === 404;
   return (
     <>
       <section aria-labelledby="today" className="rounded-xl border bg-card p-5">
         <h2 id="today" className="mb-3 text-[15px] font-semibold">
           Today In/Out
         </h2>
-        {records.isPending ? (
+        {todayQuery.isPending ? (
           <InlineLoader label="Loading today" />
-        ) : records.isError ? (
+        ) : todayQuery.isError ? (
           <EmptyState
             icon={Clock}
             description={
@@ -151,13 +156,25 @@ function AttendanceTiles() {
         <h2 id="cutoff" className="mb-1 text-[15px] font-semibold">
           This cutoff
         </h2>
-        <p className="mb-3 text-[13px] text-text-muted">{cutoff.label}</p>
-        {records.isPending ? (
+        {period.isPending ? (
           <InlineLoader label="Loading this cutoff" />
-        ) : records.isError ? (
+        ) : period.isError || range === null ? (
+          <EmptyState
+            icon={CalendarDays}
+            title={period.isError ? 'Could not load your cutoff' : 'No cutoff set'}
+            description={
+              period.isError ? 'Try again in a moment.' : 'No payroll period covers today yet.'
+            }
+          />
+        ) : cutoff.isPending ? (
+          <InlineLoader label="Loading this cutoff" />
+        ) : cutoff.isError ? (
           <EmptyState icon={CalendarDays} description="Your days worked appear here." />
         ) : (
           <>
+            <p className="mb-3 text-[13px] text-text-muted">
+              {formatDate(range.startDate)} to {formatDate(range.endDate)}
+            </p>
             <p className="text-lg font-semibold">
               {summary.daysWorked} {summary.daysWorked === 1 ? 'day' : 'days'} worked
             </p>

@@ -35,6 +35,17 @@ const COLUMNS: Record<keyof PeriodFields, string> = {
 };
 
 export const periodsRepository = {
+  /** The period covering `date` (any status), the latest start when periods overlap; null when none. */
+  async covering(date: string): Promise<PeriodDto | null> {
+    const rows = await sequelize.query<Row>(
+      `SELECT ${SELECT} FROM payroll_periods
+       WHERE start_date <= :date AND end_date >= :date
+       ORDER BY start_date DESC, id LIMIT 1`,
+      { replacements: { date }, type: QueryTypes.SELECT },
+    );
+    return rows[0] ? toDto(rows[0]) : null;
+  },
+
   /** Periods overlapping `[from, to]` (either bound optional), oldest first. */
   async list(opts: { from?: string; to?: string; status?: string }): Promise<PeriodDto[]> {
     const where: string[] = [];

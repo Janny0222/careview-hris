@@ -11,6 +11,8 @@ import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { employeesRepository } from '../employees/employees.repository.ts';
 import { periodsService } from '../payroll-periods/index.ts';
+import { periodsRepository } from '../payroll-periods/periods.repository.ts';
+import { todayInManila } from '../../utils/dates.ts';
 import type {
   AttendanceRecordDetailDto,
   AttendanceRecordDto,
@@ -93,6 +95,22 @@ export function createAttendanceService(
       const employeeId = await employeesRepository.employeeIdOfUser(userId);
       if (!employeeId) throw notFound('Employee record');
       return repo.ownRecords(employeeId, q.from, q.to);
+    },
+
+    /**
+     * The payroll period covering today (Asia/Manila), any status, reduced to what an employee
+     * may see: id, dates and attendance status. Never pay date, frequency or approver.
+     */
+    async ownCurrentPeriod(): Promise<{
+      id: string;
+      startDate: string;
+      endDate: string;
+      status: string;
+    } | null> {
+      const p = await periodsRepository.covering(todayInManila());
+      return p
+        ? { id: p.id, startDate: p.startDate, endDate: p.endDate, status: p.attendanceStatus }
+        : null;
     },
 
     /**
