@@ -6,23 +6,78 @@ for the final whole-branch review and the lasting record afterwards. Each line n
 that raised it. Some may have been fixed by a later task or round; check the code before acting.
 Items are given as the ledger recorded them, grouped by task.
 
+## Final review fix wave (2026-12-18)
+
+The final whole-branch review (`.superpowers/sdd/2026-12-10-phase-4-attendance/final-review.md`)
+returned "With fixes". This wave fixed:
+
+- **I1 (fixed, 2e4d381).** ND under a declared paid break: logged gaps are now on the clock for ND
+  as they are for worked time, also when nothing is deducted. Probe: worked 540, ND 480.
+- **I2 (fixed, d1e5bb3).** Single-day writes left D-1 / D+1 stale. Resolutions, voids and unvoids
+  (including the `lockLogDay` fallback), correction approval and manual entry recompute
+  [D-1, D+1] in their transaction (neighbours only where a record exists; locked dates skipped).
+  DTR commit and relink enqueue a day each side (existing records only); recompute windows
+  (overrides, assignments, holidays, policies, employment) widen by a day each side.
+- **I3 (fixed, 2e4d381).** Untyped logs in a night shift's OT tail that a rest-day window also
+  claims are flagged `AMBIGUOUS_ATTRIBUTION` (PENDING_REVIEW, own discrepancy kind, migration
+  0025 extends the flags CHECK) instead of silently counting as OT. Cost: a real untyped OT
+  punch past end + tolerance before a rest day (or an unscheduled day) now needs a resolution.
+- **I4 (fixed, 2e4d381). Deviation from the plan's metric rule.** `ot_candidate_min` is the sum
+  of paired worked time after the shift end, not "last OUT - shift end" as the plan's metric rule
+  says (ruling: a payroll user expects only worked time). The plan text was not amended; this
+  entry records the difference. G16/G17 are unchanged (single pair).
+- **I5 (fixed, f4f83e2).** An archived or separated employee's logs are accepted up to the last
+  active day (plus the existing overnight next-day tolerance) and refused after: DTR validation,
+  relink, manual entry and correction approval (`409 EMPLOYEE_SEPARATED`). The "effective date"
+  is the RESIGNED/TERMINATED status start, i.e. the first day not active for processing.
+- **M2 (fixed, 2e4d381).** `MARK_ABSENT` / `EXCUSED` contradicted by paired logs stored after
+  the resolution keep the day PENDING_REVIEW and in the queue. A resolution set on a day that was
+  already present stays OK (ruling F22).
+- **M3 (fixed, runbook).** `docs/runbooks/attendance.md` section 3 no longer claims a second
+  person for the seeded DRAFT pay rule (`created_by` NULL, no editors). Code unchanged (Phase 6).
+- **M6 (fixed, a1bc8a3).** `waitForLockWait` counts only the intended lock waits; a
+  relink-under-lock test was added.
+- **M9 (fixed).** This file: the stale "This cutoff" entry is removed (fixed by f1e7972) and the
+  fixed items are marked.
+- `ATTENDANCE_ENGINE_VERSION` is 2 (2e4d381): unlocked records recompute on the next Process range
+  or period approval.
+
+Still follow-ups after the final review (summarised from its wording):
+
+- **M1.** Declared vs undeclared paid break disagree on worked minutes: logged gaps under a paid
+  break count as worked with a declared break (Format B) but not without one (Format A); probe
+  540 vs 510. Both follow the ruling; regular minutes are unaffected. HR questionnaire 3.6.
+- **M4.** Format A `PERIOD_LOCKED` uses the log's calendar date: an overnight OUT on a locked D
+  whose shift D-1 is still open is refused. Only when periods are approved out of order; document
+  it or check the attributed work date.
+- **M5.** The separated next-day tolerance has no time bound (a 23:00 log the day after the last
+  overnight shift is accepted silently, as a stray). Bound it at shift end plus OT tail.
+- **M7.** Web flake root cause still unaddressed (`apps/web/vitest.config.ts` /
+  `src/test/setup.ts` unchanged on the branch; e.g. `CompanySettingsPage` TIN).
+- **M8.** A second approval request silently reuses the queued job's options; a stale approval
+  job processes the whole period before checking status.
+- **M10.** The 960-minute expected cap blocks declaring a 24-hour duty, and OT inside the
+  scheduled span is not modelled: an HR policy question for Phase 5.
+- **Nav label.** The "Administration" nav group (Task 12 ruling) still differs from doc 09
+  "Settings"; cosmetic.
+
 ## Items the ledger marked "must fix"
 
-- **Task 3 (MUST fix in the final wave, underpays ND).** Declared paid break with deducted 0 and
+- **Task 3 (fixed in the final wave, I1, 2e4d381; underpaid ND).** Declared paid break with deducted 0 and
   logged gaps: ND excludes the gaps (`process-day.ts:197`). Merge gaps whenever a declared break
   is present.
 
 ## Items the ledger marked for the final review
 
-- **Task 2 ruling.** A rest-day log within tolerance after a night shift's end (e.g. 09:00 after
+- **Task 2 ruling (re-checked: I3, fixed 2e4d381).** A rest-day log within tolerance after a night shift's end (e.g. 09:00 after
   07:00 end) attributes to the night shift (tolerance-based attribution per doc 05 section 6).
   Such logs make the night shift odd/odd-pair, so PENDING_REVIEW, never silent. Cost: a real early
   rest-day punch needs a human resolution. Final review to re-check.
 - **Task 8.** Separated next-day tolerance not time-bounded; shared `plusYears` Feb 29 to Feb 28
   (1 day shorter retention for employee imports); no-policy preview test order-dependent;
   archived employee's pre-separation logs rejected (doc 08 section 5 rejects only after
-  separation).
-- **Task 10 and Task 11.** Same defect found twice: `lockLogDay` fallback recomputes only the log
+  separation; fixed, I5, f4f83e2).
+- **Task 10 and Task 11 (fixed, I2, d1e5bb3).** Same defect found twice: `lockLogDay` fallback recomputes only the log
   date (should be [d-1, d]); a correction approval never recomputes D-1. The ledger says the final
   review should fix both.
 - **Task 12 ruling.** The existing "Administration" nav group is kept for policies and pay rules
@@ -65,7 +120,7 @@ Items are given as the ledger recorded them, grouped by task.
 
 ### Task 6
 
-- Lock-wait test counts any ungranted advisory lock (filter on the ATND namespace).
+- Lock-wait test counts any ungranted advisory lock (fixed, M6, a1bc8a3).
 - Manual entry D+1 and fallback-enqueue untested.
 - Fallback-enqueue failure gives a 500 after the logs were saved.
 
@@ -90,19 +145,19 @@ Items are given as the ledger recorded them, grouped by task.
 - Second approval request silently reuses the queued job's options (409 or `alreadyQueued`).
 - Residual race on period PATCH/create covering a date (only raw input lands).
 - `REVIEW_FLAGS` duplicates the engine review rule.
-- `lockLogDay` fallback recomputes only the log date (should be [d-1, d]).
+- `lockLogDay` fallback recomputes only the log date (fixed, I2, d1e5bb3).
 - Unvoid supersede check built twice.
 - Create matches the dup-key by hand (use `dbCode`/`dbConstraint`).
 - Stale approval jobs process the whole period before the status check.
 - UNMATCHED_LOG by Manila calendar date (document).
-- `waitForLockWait` not filtered to `payroll_periods`.
-- No relink-under-lock test.
+- `waitForLockWait` not filtered to `payroll_periods` (fixed, M6, a1bc8a3).
+- No relink-under-lock test (fixed, M6, a1bc8a3).
 - No dedupe test.
 - Long doc-comment line in `process.service.ts`.
 
 ### Task 11
 
-- D-1 never recomputed on correction approval (same as the Task 10 `lockLogDay` minor).
+- D-1 never recomputed on correction approval (fixed, I2, d1e5bb3).
 - Dates outside employment accepted at filing.
 - Unique-index 23505 path untested.
 - Reviewer user ids exposed on `/me` responses.
@@ -190,11 +245,9 @@ Items are given as the ledger recorded them, grouped by task.
 - **Task 10.** PATCH extending an OPEN period vs the write/approval race; a second approval request
   returns the queued job id and drops its `acceptUnmatched` and reason; UNMATCHED_LOG by calendar
   date misses an overnight OUT on the day after the period end.
-- **Task 11.** Recompute window excludes D-1 (a correction log attributing to the previous night
-  leaves D-1 stale); a requested time equal to an existing manual/correction log blocks the whole
+- **Task 11.** Recompute window excludes D-1 (fixed, I2, d1e5bb3); a requested time equal to an existing manual/correction log blocks the whole
   approval with 409 LOG_EXISTS (F27).
-- **Task 14.** "This cutoff" tile derives semi-monthly halves client-side (employees lack
-  `payroll_period:read`); skipped restated times not exposed by the API; own-request guard via
+- **Task 14.** Skipped restated times not exposed by the API; own-request guard via
   `requestedBy` only (409 mapped); multipart test reads the raw body; jsdom navigation noise.
 
 ## Rulings that recorded a cost
@@ -202,7 +255,8 @@ Items are given as the ledger recorded them, grouped by task.
 - Task 3: a rest-day punch within 8 hours after a workday shift ends attributes to that shift
   (surfaces as PENDING_REVIEW).
 - Task 3: untyped devices still attribute early rest-day punches to the prior shift
-  (PENDING_REVIEW).
+  (PENDING_REVIEW). The final review found an even count went silent; I3 now flags it
+  `AMBIGUOUS_ATTRIBUTION`.
 - Task 6: backdated reactivation with no records needs a manual Process range.
 - Task 10: a brief writer stalls during the approval transaction; approval retries under heavy
   churn; a recompute bug blocks manual entry (it recomputes inside its write transaction).

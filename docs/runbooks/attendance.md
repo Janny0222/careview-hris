@@ -63,7 +63,8 @@ runbook (Phase 6) governs.
 
 ## 3. Activate an attendance policy or a holiday pay rule
 
-Who: `attendance_policy:manage` for policies; the pay rule needs a second person.
+Who: `attendance_policy:manage` for policies; `holiday_pay_rule:manage` for pay rules (a second
+person for any DRAFT someone created or edited; see the caveat on the seeded DRAFT below).
 
 **Attendance policy** (Administration, Attendance policies): create a new version (label, grace,
 late and rounding rules, duplicate-scan window, minimum OT, attribution tolerance, OT tail, night
@@ -80,6 +81,13 @@ person who confirms the source reference: the activator must be neither the crea
 editor (`SAME_AUTHOR` otherwise), must enter a new source reference of at least 10 characters
 that is not the "NOT VALIDATED" marker, and must tick that they verified it against the source.
 Activation closes the previous open-ended ACTIVE version. Retire a version to stop using it.
+
+Caveat, the seeded DRAFT (v1): it was created by the migration, so it has no creator
+(`created_by` is NULL) and no editors. The maker-checker rule therefore excludes nobody, and a
+single person with `holiday_pay_rule:manage` can activate it unedited (the new source reference
+and the verification tick are still required). There is no second-person guarantee for it. Until
+Phase 6 requires a creator, have one person edit the seeded DRAFT (or create a new DRAFT with
+HR's validated multipliers) and a different person activate it.
 
 ## 4. Demo and test data
 
