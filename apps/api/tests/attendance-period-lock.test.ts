@@ -89,11 +89,17 @@ const expectLocked = (res: { status: number; body: { error?: { code: string } } 
   expect(res.body.error?.code).toBe('PERIOD_LOCKED');
 };
 
-/** Polls until some session waits for a lock (the approval or a writer). */
+/** Polls until a session waits for a payroll period lock (the approval or a writer). */
 async function waitForLockWait(): Promise<void> {
   for (let i = 0; ; i += 1) {
+    // Only a row or table lock wait (never an advisory one) held up by a session holding a
+    // payroll_periods lock counts: the approval's FOR UPDATE or a writer's FOR SHARE.
     const [row] = await q<{ n: number }>(
-      'SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted',
+      `SELECT count(*)::int AS n FROM pg_locks w
+       WHERE NOT w.granted AND w.locktype <> 'advisory'
+         AND EXISTS (SELECT 1 FROM pg_locks h
+           WHERE h.pid = ANY(pg_blocking_pids(w.pid)) AND h.granted
+             AND h.relation = 'payroll_periods'::regclass)`,
     );
     if (row!.n > 0) return;
     if (i > 60) throw new Error('nothing ever waited for a lock');
@@ -472,6 +478,62 @@ describe('period lock protocol (writers FOR SHARE, approval FOR UPDATE)', () => 
     expect(await approval).toMatchObject({ approved: true, recordsApproved: 1 });
     expectLocked(await write);
     expect(await inputsIn(D, D)).toEqual([{ logs: 2, voids: 0, resolutions: 0 }]);
+    expect(await recordOn(e, D)).toMatchObject({ flags: ['PRESENT'], approved: true });
+  });
+});
+
+describe('period lock protocol: relink (final review M6)', () => {
+  it('a relink arriving while the approval holds the period waits for it, then leaves the log unmatched', async () => {
+    const employeeNo = no();
+    const e = await hireEmployee(fx, employeeNo);
+    await assignSchedule('EMPLOYEE', e, await createSchedule(app, admin));
+    await insertLog(e, `${D}T08:00`, 'IN');
+    await insertLog(e, `${D}T17:00`, 'OUT');
+    // Stored while the number did not match (an import typo fixed later): employee_id NULL.
+    await testSequelize.query(
+      `INSERT INTO raw_attendance_logs (source, employee_no_raw, logged_at, log_type, device_id)
+       VALUES ('IMPORT', :no, CAST(:at AS timestamptz), 'IN', 'DEV-RL')`,
+      { replacements: { no: employeeNo, at: `${D}T12:30:00+08:00` } },
+    );
+    const period = await createPeriod(app, hr, D, D);
+
+    // The approval pauses inside its locked transaction (period FOR UPDATE held).
+    const inside = gate();
+    const resume = gate();
+    const service = createPeriodApprovalService({
+      discrepancies: {
+        hasOpenRecords: discrepanciesService.hasOpenRecords,
+        async counts(range, t) {
+          inside.open();
+          await resume.opened;
+          return discrepanciesService.counts(range, t);
+        },
+      },
+    });
+    const approval = service.runApproval({ ...approvalJob(period), acceptUnmatched: true });
+    await inside.opened;
+
+    let settled = false;
+    const relink = call(app, hr, 'POST', '/api/v1/attendance/unmatched-logs/relink', {
+      employeeNoRaw: employeeNo,
+    }).then((res) => {
+      settled = true;
+      return res;
+    });
+    await waitForLockWait(); // the relink's FOR SHARE waits for the approval
+    await new Promise((r) => setTimeout(r, 200));
+    expect(settled).toBe(false);
+    resume.open();
+
+    expect(await approval).toMatchObject({ approved: true, recordsApproved: 1 });
+    const res = await relink;
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ linked: 0, skippedLocked: 1 });
+    expect(
+      await q('SELECT 1 FROM raw_attendance_logs WHERE employee_id IS NULL AND device_id = :d', {
+        d: 'DEV-RL',
+      }),
+    ).toHaveLength(1);
     expect(await recordOn(e, D)).toMatchObject({ flags: ['PRESENT'], approved: true });
   });
 });

@@ -11,6 +11,7 @@ import {
   periodApprovalService,
   type PeriodApprovalJob,
 } from '../src/modules/attendance/index.ts';
+import { ATTENDANCE_LOCK_NAMESPACE } from '../src/modules/attendance/attendance.repository.ts';
 import { processService } from '../src/modules/attendance/process.service.ts';
 import { auditService } from '../src/modules/audit/index.ts';
 import { rbacService } from '../src/modules/rbac/index.ts';
@@ -629,11 +630,20 @@ const gate = () => {
   return { open, opened };
 };
 
-/** Polls until some session waits for a lock. */
+/** Polls until the period approval or a writer waits for an attendance lock. */
 async function waitForLockWait(): Promise<void> {
   for (let i = 0; ; i += 1) {
+    // Only the intended waits count: the period approval on an employee's attendance advisory
+    // lock (its processing pass), or a row or table lock wait held up by a session holding a
+    // payroll_periods lock (FOR UPDATE / FOR SHARE); never pg-boss or other advisory locks.
     const [row] = await q<{ n: number }>(
-      'SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted',
+      `SELECT count(*)::int AS n FROM pg_locks w
+       WHERE NOT w.granted AND (
+         (w.locktype = 'advisory' AND w.classid = :ns)
+         OR (w.locktype <> 'advisory' AND EXISTS (SELECT 1 FROM pg_locks h
+           WHERE h.pid = ANY(pg_blocking_pids(w.pid)) AND h.granted
+             AND h.relation = 'payroll_periods'::regclass)))`,
+      { ns: ATTENDANCE_LOCK_NAMESPACE },
     );
     if (row!.n > 0) return;
     if (i > 60) throw new Error('nothing ever waited for a lock');
