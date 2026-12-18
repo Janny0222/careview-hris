@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { createScheduleSchema } from '@careview/validation';
 import { QueryTypes } from 'sequelize';
 import {
@@ -216,43 +219,70 @@ export const OTHER_EMPLOYEE_CORRECTION = {
   filedBy: 'hr.admin2@demo.careview.test',
 } as const;
 
+/** The employees the demo seed owns: D0001-D0012 and the DTR fixture contract's 0901-0906. */
+export function demoEmployeeNos(): string[] {
+  const d = Array.from({ length: 12 }, (_, i) => `D${String(i + 1).padStart(4, '0')}`);
+  return [...d, ...DTR_FIXTURE_EMPLOYEES.map((e) => e.employeeNo)];
+}
+
+/** sha256 of the e2e Format A file: one of the two markers of a demo batch. */
+function e2eFixtureSha(): string {
+  try {
+    const file = path.resolve(
+      import.meta.dirname,
+      '../../../../../e2e/fixtures/dtr-format-a-e2e.xlsx',
+    );
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Puts the demo attendance state back to "nothing imported": deletes the DTR batches, logs
+ * Puts the demo attendance state back to "nothing imported", for the demo data only: the logs
  * (insert-only: the guard trigger is disabled inside the transaction), voids, resolutions,
- * records, adjustments and correction requests of the demo range, reopens the demo period, and
- * adds one PENDING correction request for another employee. `migrator` is the owner connection.
- * Refuses production. Deletions here are not audited: this is test/demo plumbing only.
+ * records, adjustments and correction requests of the demo employees (D0001-D0012, 0901-0906) in
+ * the demo range; the demo import batches (the e2e fixture file, or uploaded by a
+ * `@demo.careview.test` user) with all of their logs; and the DEMO period's approval. Other
+ * employees, other batches and other periods are never touched. Then it adds one PENDING
+ * correction request for another demo employee. `migrator` is the owner connection. Refuses
+ * production. Deletions here are not audited: this is test/demo plumbing only.
  */
 export async function resetDemoAttendance(migrator: typeof sequelize): Promise<void> {
   if (process.env.NODE_ENV === 'production' || env.NODE_ENV === 'production') {
     throw new Error('Refusing to reset demo attendance when NODE_ENV=production');
   }
   const { start, end } = DTR_FIXTURE_RANGE;
+  const demoBatches = `SELECT b.id FROM attendance_import_batches b
+    LEFT JOIN users u ON u.id = b.uploaded_by
+    WHERE b.file_sha256 = :sha OR u.email LIKE '%@demo.careview.test'`;
+  const demoEmployees = 'SELECT id FROM employees WHERE employee_no IN (:nos)';
   // Manila wall-clock window: one day before the range (overnight shifts) to one day after.
-  const logs = `(logged_at >= (CAST(:start AS date) - 1)::timestamp AT TIME ZONE 'Asia/Manila'
+  const logs = `((employee_id IN (${demoEmployees})
+      AND logged_at >= (CAST(:start AS date) - 1)::timestamp AT TIME ZONE 'Asia/Manila'
       AND logged_at < (CAST(:end AS date) + 2)::timestamp AT TIME ZONE 'Asia/Manila')
-    OR batch_id IN (SELECT id FROM attendance_import_batches
-      WHERE range_start <= :end AND range_end >= :start)`;
-  const byDate = 'work_date BETWEEN :start AND :end';
+    OR batch_id IN (${demoBatches}))`;
+  const mine = `employee_id IN (${demoEmployees}) AND work_date BETWEEN :start AND :end`;
   await migrator.transaction(async (transaction) => {
     const run = (sql: string, replacements: Record<string, unknown> = {}) =>
-      migrator.query(sql, { replacements: { start, end, ...replacements }, transaction });
+      migrator.query(sql, {
+        replacements: { start, end, nos: demoEmployeeNos(), sha: e2eFixtureSha(), ...replacements },
+        transaction,
+      });
     await run('ALTER TABLE raw_attendance_logs DISABLE TRIGGER raw_attendance_logs_insert_only');
     await run(`DELETE FROM attendance_log_voids WHERE log_id IN
       (SELECT id FROM raw_attendance_logs WHERE ${logs})`);
     await run(`DELETE FROM raw_attendance_logs WHERE ${logs}`);
     await run('ALTER TABLE raw_attendance_logs ENABLE TRIGGER raw_attendance_logs_insert_only');
-    await run(`DELETE FROM attendance_correction_requests WHERE ${byDate}`);
-    await run(
-      'DELETE FROM attendance_import_batches WHERE range_start <= :end AND range_end >= :start',
-    );
+    await run(`DELETE FROM attendance_correction_requests WHERE ${mine}`);
+    await run(`DELETE FROM attendance_import_batches WHERE id IN (${demoBatches})`);
     for (const table of [
       'attendance_adjustments',
       'attendance_day_resolutions',
       'attendance_declared_breaks',
       'daily_attendance_records',
     ]) {
-      await run(`DELETE FROM ${table} WHERE ${byDate}`);
+      await run(`DELETE FROM ${table} WHERE ${mine}`);
     }
     await run(
       `UPDATE payroll_periods SET attendance_status = 'OPEN', approved_by = NULL,
