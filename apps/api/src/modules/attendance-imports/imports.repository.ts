@@ -700,7 +700,7 @@ export const dtrImportsRepository = {
                ${manilaLocal('max(logged_at)')} AS "lastAt",
                array_remove(array_agg(DISTINCT batch_id), NULL) AS "batchIds"
              FROM raw_attendance_logs WHERE employee_id IS NULL GROUP BY employee_no_raw) g
-       LEFT JOIN employees e ON e.employee_no = g.no AND e.archived_at IS NULL
+       LEFT JOIN employees e ON e.employee_no = g.no
        ORDER BY g.no LIMIT :limit OFFSET :offset`,
       {
         replacements: { limit: q.pageSize, offset: (q.page - 1) * q.pageSize },
@@ -717,8 +717,9 @@ export const dtrImportsRepository = {
   },
 
   /**
-   * Unmatched logs (optionally of one employee number) whose number matches a live employee
-   * now, row-locked for the relink unless `lock` is false.
+   * Unmatched logs (optionally of one employee number) whose number matches an employee now,
+   * archived ones included (the relink date-checks each log against the employment, I5),
+   * row-locked for the relink unless `lock` is false.
    */
   relinkCandidates(employeeNoRaw: string | null, transaction: Transaction, lock = true) {
     return sequelize.query<RelinkCandidate>(
@@ -726,7 +727,7 @@ export const dtrImportsRepository = {
          to_char(l.logged_at AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD') AS date,
          l.device_id AS "deviceId", l.raw
        FROM raw_attendance_logs l
-       JOIN employees e ON e.employee_no = l.employee_no_raw AND e.archived_at IS NULL
+       JOIN employees e ON e.employee_no = l.employee_no_raw
        WHERE l.employee_id IS NULL ${employeeNoRaw !== null ? 'AND l.employee_no_raw = :no' : ''}
        ORDER BY l.logged_at, l.id${lock ? ' FOR UPDATE OF l' : ''}`,
       { replacements: { no: employeeNoRaw }, type: QueryTypes.SELECT, transaction },

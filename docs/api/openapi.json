@@ -7217,7 +7217,7 @@
     "/api/v1/attendance/manual-logs": {
       "post": {
         "summary": "Enter IN/OUT logs by hand for one work date (audited), then process that day",
-        "description": "Times without an offset are Asia/Manila; each must be on the work date or the next day. 409 PERIOD_LOCKED when the work date is locked; 409 LOG_EXISTS when the same time and type is already stored; 404 for an unknown or archived employee.",
+        "description": "Times without an offset are Asia/Manila; each must be on the work date or the next day. 409 PERIOD_LOCKED when the work date is locked; 409 LOG_EXISTS when the same time and type is already stored; 409 EMPLOYEE_SEPARATED when the employee (archived or not) is not active for processing on the work date; 404 for an unknown employee. D-1 and D+1 are recomputed where they have a record.",
         "tags": [
           "attendance"
         ],
@@ -8309,7 +8309,7 @@
     "/api/v1/attendance/corrections/{id}/approve": {
       "post": {
         "summary": "Approve a pending correction: add its CORRECTION logs, then recompute the day",
-        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; A requested time that already exists as a live log of the employee is skipped (adjustment field log_already_stored, audit after.skipped); 409 LOG_EXISTS when a requested time matches a voided log of the employee (any source or device) or an unlinked log holding the same key (the void is never undone). Answers { request, record, process }.",
+        "description": "One adjustment row per log (source CORRECTION_REQUEST) and an attendance.correction_approved audit row; nothing is voided. 409 SAME_AUTHOR when the request is for the reviewer's own employee record; 409 INVALID_STATE unless PENDING; 409 VERSION_CONFLICT on a stale version; 409 PERIOD_LOCKED when the work date or a log date is locked; 409 EMPLOYEE_SEPARATED when the employee is not active for processing on the work date; a requested time that already exists as a live log of the employee is skipped (adjustment field log_already_stored, audit after.skipped); 409 LOG_EXISTS when a requested time matches a voided log of the employee (any source or device) or an unlinked log holding the same key (the void is never undone). Answers { request, record, process }.",
         "tags": [
           "attendance"
         ],

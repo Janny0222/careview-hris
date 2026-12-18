@@ -798,3 +798,30 @@ describe('final review I2: correction approval recomputes D-1', () => {
     });
   });
 });
+
+describe('final review I5: correction approval for an archived, separated employee', () => {
+  it('approves a correction on the last active day; one after the separation is refused', async () => {
+    const D2 = '2026-12-02';
+    const D3 = '2026-12-03';
+    const last = await filed(userA); // empA, D: OUT at 17:00
+    const late = await filed(userA, outAt17(D3));
+    // RESIGNED effective D2 (last active day D), then archived.
+    await testSequelize.query(
+      `UPDATE employee_status_history SET valid_to = :last WHERE employee_id = :e;
+       INSERT INTO employee_status_history (employee_id, valid_from, status)
+       VALUES (:e, :from, 'RESIGNED');
+       UPDATE employees SET archived_at = now() WHERE id = :e`,
+      { replacements: { e: empA, last: D, from: D2 } },
+    );
+    const ok = await call(app, hr, 'POST', `${HR}/${last.id}/approve`, { version: 1 });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(await recordOn(empA, D)).toMatchObject({ flags: ['PRESENT'], status: 'OK' });
+
+    expectError(
+      await call(app, hr, 'POST', `${HR}/${late.id}/approve`, { version: 1 }),
+      409,
+      'EMPLOYEE_SEPARATED',
+    );
+    expect((await call(app, hr, 'GET', `${HR}/${late.id}`)).body.request.status).toBe('PENDING');
+  });
+});

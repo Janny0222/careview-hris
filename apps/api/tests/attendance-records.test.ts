@@ -462,3 +462,35 @@ describe('final review I2: single-day writes recompute the neighbouring days', (
     expect(await recordOn(f, D0)).toEqual(before);
   });
 });
+
+describe('final review I5: manual entry for an archived, separated employee', () => {
+  it('accepts work dates up to the last active day and refuses dates after the separation', async () => {
+    const e = await hireEmployee(fx, no());
+    const D2 = '2026-12-02';
+    const D3 = '2026-12-03';
+    // RESIGNED effective D2 (last active day D), then archived.
+    await testSequelize.query(
+      `UPDATE employee_status_history SET valid_to = :last WHERE employee_id = :e;
+       INSERT INTO employee_status_history (employee_id, valid_from, status)
+       VALUES (:e, :from, 'RESIGNED');
+       UPDATE employees SET archived_at = now() WHERE id = :e`,
+      { replacements: { e, last: D, from: D2 } },
+    );
+    const body = (workDate: string) => ({
+      employeeId: e,
+      workDate,
+      logs: [
+        { at: `${workDate}T08:00`, type: 'IN' },
+        { at: `${workDate}T17:00`, type: 'OUT' },
+      ],
+      reason: 'Final cutoff entered from the paper log',
+    });
+    const ok = await manual(hr, body(D));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    expect(ok.body.record).toMatchObject({ workDate: D, flags: ['PRESENT'] });
+
+    const after = await manual(hr, body(D3));
+    expect(after.status, JSON.stringify(after.body)).toBe(409);
+    expect(after.body.error.code).toBe('EMPLOYEE_SEPARATED');
+  });
+});

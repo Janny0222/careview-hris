@@ -789,6 +789,41 @@ describe('DTR commit: Format A acceptance', () => {
     expect(jobs.every((j) => j.from === '2026-12-23' && j.to === '2026-12-25')).toBe(true);
   });
 
+  it("relink links an archived employee's logs up to the separation, not after (I5)", async () => {
+    const no = '0989';
+    await testSequelize.query(
+      `INSERT INTO raw_attendance_logs (source, employee_no_raw, logged_at, log_type, device_id)
+       VALUES ('IMPORT', :no, '2026-12-18T08:00:00+08:00', 'IN', 'DEV-96'),
+              ('IMPORT', :no, '2026-12-22T08:00:00+08:00', 'IN', 'DEV-96')`,
+      { replacements: { no } },
+    );
+    const id = await hireEmployee(fx, no, { from: '2026-01-01' });
+    await assignSchedule('EMPLOYEE', id, daySchedule);
+    // RESIGNED effective Sat 12-19 (last active Fri 12-18), then archived.
+    await testSequelize.query(
+      `UPDATE employee_status_history SET valid_to = '2026-12-18' WHERE employee_id = :id;
+       INSERT INTO employee_status_history (employee_id, valid_from, status)
+       VALUES (:id, '2026-12-19', 'RESIGNED');
+       UPDATE employees SET archived_at = now() WHERE id = :id`,
+      { replacements: { id } },
+    );
+    const listed = (await call(app, hr, 'GET', UNMATCHED)).body.data as {
+      employeeNoRaw: string;
+      employee: { id: string } | null;
+    }[];
+    expect(listed.find((g) => g.employeeNoRaw === no)?.employee?.id).toBe(id);
+    const res = await call(app, hr, 'POST', `${UNMATCHED}/relink`, { employeeNoRaw: no });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ linked: 1, skippedNotEmployed: 1 });
+    const [linked] = await q<{ d: string }>(
+      `SELECT to_char(logged_at AT TIME ZONE 'Asia/Manila', 'YYYY-MM-DD') AS d
+       FROM raw_attendance_logs WHERE employee_id = :id`,
+      { id },
+    );
+    expect(linked?.d).toBe('2026-12-18');
+    await drainProcessing();
+  });
+
   it('relink leaves logs on a locked date or before the hire unmatched and gives a relinked summary day its declared break', async () => {
     const no = '0997';
     // Stored while the number was unknown: one on a date approved afterwards, one before the hire.

@@ -752,7 +752,7 @@ async function voidLog(logId: string, reason: string) {
 describe('DTR import: separation, archived employees, re-imports (fix round 1)', () => {
   beforeAll(async () => {
     // 0911: night shift, last active Mon 2026-12-07. 0913: night shift, last active Sun 12-06 (a
-    // rest day). 0912: archived. All synthetic.
+    // rest day). 0912: day shift, RESIGNED effective Sat 12-05 and archived. All synthetic.
     const n911 = await hireEmployee(fx, '0911', { from: '2026-01-01' });
     await assignSchedule('EMPLOYEE', n911, nightSchedule);
     await separate(n911, '2026-12-08');
@@ -761,6 +761,7 @@ describe('DTR import: separation, archived employees, re-imports (fix round 1)',
     await separate(n913, '2026-12-07');
     const n912 = await hireEmployee(fx, '0912', { from: '2026-01-01' });
     await assignSchedule('EMPLOYEE', n912, daySchedule);
+    await separate(n912, '2026-12-05');
     await testSequelize.query('UPDATE employees SET archived_at = now() WHERE id = :id', {
       replacements: { id: n912 },
     });
@@ -794,20 +795,36 @@ describe('DTR import: separation, archived employees, re-imports (fix round 1)',
     ]);
   });
 
-  it('Format B: a separated work date and an archived employee are EMPLOYEE_SEPARATED', async () => {
+  it('Format B: a separated work date is EMPLOYEE_SEPARATED; an archived employee is judged per date (I5)', async () => {
     const { staged, stats } = await validateSmall('B', [
       ['0906', '2026-12-09', '08:00', '17:00', 60],
       ['0906', '2026-12-10', '08:00', '17:00', 60],
-      ['0912', '2026-12-02', '08:00', '17:00', 60],
+      ['0912', '2026-12-04', '08:00', '17:00', 60],
+      ['0912', '2026-12-07', '08:00', '17:00', 60],
     ]);
     expect(staged.map((r) => [r.employeeNo, r.status, codes(r)])).toEqual([
       ['0906', 'VALID', []],
       ['0906', 'INVALID', ['EMPLOYEE_SEPARATED']],
+      // Archived, last active Fri 12-04: the final days import, anything after is refused.
+      ['0912', 'VALID', []],
       ['0912', 'INVALID', ['EMPLOYEE_SEPARATED']],
     ]);
+    expect(staged[2]!.employeeId).toBe(employees['0912']);
     // Archived is not unknown: it exists, so it is not counted as an unknown employee.
-    expect(staged[2]!.employeeId).toBeNull();
     expect(stats.unknownEmployee).toBe(0);
+  });
+
+  it('Format A: an archived employee keeps logs up to the last active day, not after (I5)', async () => {
+    const { staged } = await validateSmall('A', [
+      ['0912', '2026-12-04 08:00:00', 'IN'],
+      ['0912', '2026-12-04 17:00:00', 'OUT'],
+      ['0912', '2026-12-07 08:00:00', 'IN'],
+    ]);
+    expect(staged.map((r) => [r.employeeNo, r.status, codes(r)])).toEqual([
+      ['0912', 'VALID', []],
+      ['0912', 'VALID', []],
+      ['0912', 'INVALID', ['EMPLOYEE_SEPARATED']],
+    ]);
   });
 
   it('Format B: a changed break alone is SUMMARY_CHANGED with nothing superseded', async () => {

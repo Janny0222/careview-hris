@@ -34,6 +34,7 @@ export const ERROR_CODES = [
   'CORRECTION_EXISTS',
   'LOG_ALREADY_VOIDED',
   'RECORDS_CHANGING',
+  'EMPLOYEE_SEPARATED',
   'INTERNAL',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

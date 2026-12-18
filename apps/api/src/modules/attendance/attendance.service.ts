@@ -25,6 +25,14 @@ import { addDays } from '../schedules/resolve-shift.ts';
 
 const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`);
 
+/** I5: a work date after the employee's separation (or before the hire). */
+const employeeSeparated = () =>
+  new AppError(
+    409,
+    'EMPLOYEE_SEPARATED',
+    'The employee is not active on this date (separated, archived or not yet hired)',
+  );
+
 /** A manual log time as an instant: wall times without an offset are Asia/Manila. */
 export function toInstant(at: string): { instant: string; local: string } {
   const hasOffset = /(Z|[+-]\d{2}:?\d{2})$/i.test(at);
@@ -178,8 +186,11 @@ export function createAttendanceService(
       try {
         out = await sequelize.transaction(async (t) => {
           await repo.lockEmployees([employeeId], t);
-          const employeeNo = await repo.employeeNo(employeeId, t);
-          if (!employeeNo) throw notFound('Employee');
+          const employee = await repo.employeeForDay(employeeId, workDate, t);
+          if (!employee) throw notFound('Employee');
+          // I5: an archived or separated employee's days up to the separation, never after.
+          if (!employee.active) throw employeeSeparated();
+          const { employeeNo } = employee;
           // The work date and every day a log falls on (a next-day log may belong to D+1).
           await periods.assertUnlocked([workDate, ...logs.map((l) => l.local.slice(0, 10))], t);
           const inserted: { id: string; at: string; type: 'IN' | 'OUT' }[] = [];

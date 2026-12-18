@@ -200,9 +200,10 @@ const hasError = (issues: DtrIssue[]) => issues.some((i) => i.severity === 'ERRO
  * normalizers; then, per row: UNKNOWN_EMPLOYEE (no employee with that number),
  * OUT_OF_RANGE (Format A: the log's Manila date outside `[start, end + 1]`, Decision 16; Format B:
  * the work date outside `[start, end]`), PERIOD_LOCKED (that date is in an APPROVED period),
- * EMPLOYEE_SEPARATED (an archived employee, or not active for processing on that date; a Format A
- * log on the day after the last active day is accepted only when that last day's resolved shift is
- * a workday crossing midnight, for its OUT), the Format B overnight rule
+ * EMPLOYEE_SEPARATED (not active for processing on that date, archived or not: an archived
+ * employee's days up to the separation still import, doc 08 section 5; a Format A log on the day
+ * after the last active day is accepted only when that last day's resolved shift is a workday
+ * crossing midnight, for its OUT), the Format B overnight rule
  * (Decision 14: Time Out before Time In is the next day only when that day's resolved shift
  * crosses midnight, else TIME_OUT_BEFORE_IN), DUPLICATE_IN_FILE (first kept; Format A: same
  * employee, timestamp and type; Format B: same employee and date), ALREADY_IMPORTED (every log
@@ -221,11 +222,8 @@ export async function validateDtrRows(
 
   const nos = [...new Set(drafts.flatMap((d) => (d.employeeNo ? [d.employeeNo] : [])))];
   const employees = new Map(await chunked(nos, async (c) => [...(await lookups.employeesByNo(c))]));
-  const liveId = (no: string | null) => {
-    const e = no === null ? undefined : employees.get(no);
-    return e && !e.archived ? e.id : null;
-  };
-  const archived = (no: string | null) => no !== null && employees.get(no)?.archived === true;
+  // Archived employees resolve like live ones: the per-date status check decides (I5).
+  const liveId = (no: string | null) => (no === null ? null : (employees.get(no)?.id ?? null));
   const ids = [...new Set(nos.flatMap((no) => liveId(no) ?? []))];
   const knownNos = nos.filter((no) => liveId(no) !== null);
 
@@ -300,9 +298,7 @@ export async function validateDtrRows(
   return drafts.map((d): ValidatedDtrRow => {
     const issues = [...d.issues];
     const employeeId = liveId(d.employeeNo);
-    if (archived(d.employeeNo)) {
-      issues.push(issue('EMPLOYEE_SEPARATED', 'ERROR', 'employeeNo'));
-    } else if (d.employeeNo !== null && employeeId === null) {
+    if (d.employeeNo !== null && employeeId === null) {
       issues.push(issue('UNKNOWN_EMPLOYEE', 'ERROR', 'employeeNo'));
     }
     const dateField = format === 'A' ? 'timestamp' : 'date';

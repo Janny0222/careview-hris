@@ -36,6 +36,14 @@ const MIME = { pdf: 'application/pdf', png: 'image/png', jpeg: 'image/jpeg' } as
 
 const notFound = (what = 'Correction request') =>
   new AppError(404, 'NOT_FOUND', `${what} not found`);
+
+/** I5: a work date after the employee's separation (or before the hire). */
+const employeeSeparated = () =>
+  new AppError(
+    409,
+    'EMPLOYEE_SEPARATED',
+    'The employee is not active on this date (separated, archived or not yet hired)',
+  );
 const invalid = (field: string, message: string) =>
   new AppError(400, 'VALIDATION_FAILED', message, { field });
 const notAvailable = () =>
@@ -431,8 +439,11 @@ export function createCorrectionsService(
           const state = await repo.lock(id, undefined, t);
           if (!state) throw notFound();
           assertPending(state, input.version);
-          const employeeNo = await attendance.employeeNo(employeeId, t);
-          if (!employeeNo) throw notFound('Employee');
+          const employee = await attendance.employeeForDay(employeeId, workDate, t);
+          if (!employee) throw notFound('Employee');
+          // I5: an archived or separated employee's days up to the separation, never after.
+          if (!employee.active) throw employeeSeparated();
+          const { employeeNo } = employee;
           await periods.assertUnlocked([workDate, ...logs.map((l) => l.local.slice(0, 10))], t);
           const inserted: { logId: string; at: string; type: 'IN' | 'OUT' }[] = [];
           const skipped: { logId: string; at: string; type: 'IN' | 'OUT'; source: string }[] = [];

@@ -469,13 +469,29 @@ export const attendanceRepository = {
 
   // ---- manual entry ----------------------------------------------------------------------------
 
-  async employeeNo(employeeId: string, t: Transaction): Promise<string | null> {
-    const rows = await sequelize.query<{ employeeNo: string }>(
-      `SELECT employee_no AS "employeeNo" FROM employees
-       WHERE id = :employeeId AND archived_at IS NULL FOR SHARE`,
-      { replacements: { employeeId }, type: QueryTypes.SELECT, transaction: t },
+  /**
+   * The employee's number (archived employees included: their final days can still be entered,
+   * I5) and whether they are active for processing (F24) on `workDate`.
+   */
+  async employeeForDay(
+    employeeId: string,
+    workDate: string,
+    t: Transaction,
+  ): Promise<{ employeeNo: string; active: boolean } | null> {
+    const rows = await sequelize.query<{ employeeNo: string; active: boolean }>(
+      `SELECT e.employee_no AS "employeeNo", EXISTS (
+         SELECT 1 FROM employee_status_history s
+         WHERE s.employee_id = e.id AND s.status IN (:statuses)
+           AND s.valid_from <= CAST(:workDate AS date)
+           AND (s.valid_to IS NULL OR s.valid_to >= CAST(:workDate AS date))) AS active
+       FROM employees e WHERE e.id = :employeeId FOR SHARE OF e`,
+      {
+        replacements: { employeeId, workDate, statuses: [...PROCESSING_STATUSES] },
+        type: QueryTypes.SELECT,
+        transaction: t,
+      },
     );
-    return rows[0]?.employeeNo ?? null;
+    return rows[0] ?? null;
   },
 
   async insertManualLog(log: ManualLogInsert, t: Transaction): Promise<{ id: string; at: string }> {
