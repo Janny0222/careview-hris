@@ -61,6 +61,21 @@ Still follow-ups after the final review (summarised from its wording):
 - **Nav label.** The "Administration" nav group (Task 12 ruling) still differs from doc 09
   "Settings"; cosmetic.
 
+Residuals from the fix-wave re-review (`final-rereview.md`, all Minor):
+
+- **I3 breadth.** The `AMBIGUOUS_ATTRIBUTION` rule is not limited to night shifts: a rest-day
+  window starts at D-1 20:00 and unscheduled days count as rest days, so an ordinary 08-17 shift
+  before a rest day with an untyped OUT at 22:00 goes to review. Safe direction (review, not
+  silent pay). If the queue is too noisy, restrict to shifts that cross midnight.
+- **I3 within tolerance.** Rest-day work that starts inside the night shift's end + tolerance
+  still counts silently as OT (probe: 22:00-07:00 shift, rest day next, untyped 21:58 / 07:01 /
+  08:00 / 11:00 → status OK, OT candidate 181). Refinement: also flag an untyped pair that starts
+  after the shift end inside a rest-day window.
+- **M2 detection by `created_at`.** "Stored after the resolution" compares
+  `raw_attendance_logs.created_at`, so logs relinked after the resolution (relink keeps
+  `created_at`) or committed by a transaction that began before it do not reopen the day. Compare
+  against link time or treat relinked logs as new.
+
 ## Items the ledger marked "must fix"
 
 - **Task 3 (fixed in the final wave, I1, 2e4d381; underpaid ND).** Declared paid break with deducted 0 and
