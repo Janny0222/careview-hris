@@ -17,7 +17,7 @@ COPY packages packages
 COPY apps/web apps/web
 RUN pnpm --filter @careview/web build
 
-FROM nginx:1.30-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 COPY infrastructure/docker/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 # 443: the app over TLS (certs mounted at /etc/nginx/certs). 80: /healthz and a redirect.
