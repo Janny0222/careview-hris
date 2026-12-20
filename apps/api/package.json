@@ -9,11 +9,13 @@
     "worker": "tsx --env-file-if-exists=.env src/worker.ts",
     "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate-cli.ts",
     "fixtures:import": "tsx tests/fixtures/generate-employee-import.ts",
+    "fixtures:dtr": "tsx tests/fixtures/generate-dtr-fixtures.ts",
     "openapi": "tsx src/openapi/write-cli.ts",
     "audit:verify": "tsx --env-file-if-exists=.env src/modules/audit/verify-cli.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:seed:demo": "tsx --env-file-if-exists=.env src/db/seeders/demo.ts",
+    "db:reset:demo-attendance": "tsx --env-file-if-exists=.env src/db/seeders/reset-demo-attendance.ts",
     "create-admin": "tsx --env-file-if-exists=.env src/cli/create-admin.ts"
   },
   "dependencies": {

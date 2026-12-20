@@ -1,4 +1,4 @@
-import { EMPLOYEE_IMPORT_FIELDS, type ImportFieldKey } from '@careview/shared';
+import { EMPLOYEE_IMPORT_FIELDS } from '@careview/shared';
 import {
   IMPORT_DATE_FORMATS,
   type ColumnMapping,
@@ -7,7 +7,14 @@ import {
 import { useState } from 'react';
 import { FormAlert } from '@/components/app/common';
 import { NativeSelect } from '@/components/app/fields';
-import { Badge } from '@/components/ui/badge';
+import {
+  columnConflicts,
+  columnsOf,
+  mappingOf,
+  MappingTable,
+  sameMapping,
+  type ColumnFields,
+} from '@/components/import/MappingTable';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,37 +27,12 @@ import {
   type ImportBatch,
 } from '../api';
 
-const FIELD_LABELS = new Map(EMPLOYEE_IMPORT_FIELDS.map((f) => [f.key, f.label]));
 const FIELD_KEYS = new Set<string>(EMPLOYEE_IMPORT_FIELDS.map((f) => f.key));
-const SAMPLE_COUNT = 3;
 
 const DATE_FORMAT_LABELS: Record<ImportDateFormat, string> = {
   ISO: 'ISO (YYYY-MM-DD)',
   MDY: 'MM/DD/YYYY',
   DMY: 'DD/MM/YYYY',
-};
-
-type ColumnFields = Record<number, ImportFieldKey | ''>;
-
-function columnsOf(mapping: ColumnMapping | null): ColumnFields {
-  const columns: ColumnFields = {};
-  for (const [field, index] of Object.entries(mapping ?? {})) {
-    columns[index] = field as ImportFieldKey;
-  }
-  return columns;
-}
-
-function mappingOf(columns: ColumnFields): ColumnMapping {
-  const mapping: ColumnMapping = {};
-  for (const [index, field] of Object.entries(columns)) {
-    if (field) mapping[field] = Number(index);
-  }
-  return mapping;
-}
-
-const sameMapping = (a: ColumnMapping, b: ColumnMapping) => {
-  const keys = Object.keys(a) as ImportFieldKey[];
-  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 };
 
 /** A server rejection with the field it names, when it names one (`details: [{ path, message }]`). */
@@ -77,17 +59,8 @@ export function MapStep({ batch }: { batch: ImportBatch }) {
   const [profileName, setProfileName] = useState('');
   const [profileSaved, setProfileSaved] = useState(false);
 
-  const mapping = mappingOf(columns);
-  const owner = new Map<string, number>(); // field -> first column that holds it
-  const conflicts = new Map<number, number>(); // column -> earlier column with the same field
-  headers.forEach((_, i) => {
-    const field = columns[i];
-    if (!field) return;
-    const first = owner.get(field);
-    if (first === undefined) owner.set(field, i);
-    else conflicts.set(i, first);
-  });
-  const hasConflict = conflicts.size > 0;
+  const mapping = mappingOf(columns) as ColumnMapping;
+  const hasConflict = columnConflicts(headers.length, columns).size > 0;
   const hasEmployeeNo = mapping.employeeNo !== undefined;
   const missing = EMPLOYEE_IMPORT_FIELDS.filter(
     (f) => f.requiredOnCreate && mapping[f.key] === undefined,
@@ -152,83 +125,18 @@ export function MapStep({ batch }: { batch: ImportBatch }) {
 
       {error && !fieldShown ? <FormAlert>{error.message}</FormAlert> : null}
 
-      <div className="overflow-x-auto rounded-xl border bg-card">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-surface-2 text-left">
-              <th scope="col" className="px-3 py-2 font-medium">
-                Column in file
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
-                Sample values
-              </th>
-              <th scope="col" className="px-3 py-2 font-medium">
-                Import as
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {headers.map((header, i) => {
-              const field = columns[i] ?? '';
-              const selectId = `map-col-${i}`;
-              const conflictWith = conflicts.get(i);
-              const serverMsg =
-                fieldError && field === fieldError.field ? fieldError.message : null;
-              const problem =
-                conflictWith !== undefined
-                  ? `${FIELD_LABELS.get(field as ImportFieldKey)} is already used by "${headers[conflictWith]}". Each column can be mapped to one field only.`
-                  : serverMsg;
-              return (
-                <tr key={i} className="border-t align-top">
-                  <th scope="row" className="px-3 py-2 text-left font-medium">
-                    <Label htmlFor={selectId}>{header || `Column ${i + 1}`}</Label>
-                  </th>
-                  <td className="mono px-3 py-2 text-text-muted">
-                    {samples
-                      .slice(0, SAMPLE_COUNT)
-                      .map((r) => r[i] ?? '')
-                      .join(', ') || <span className="text-text-faint">None</span>}
-                  </td>
-                  <td className="px-3 py-2">
-                    <div className="flex items-center gap-2">
-                      <NativeSelect
-                        id={selectId}
-                        className="w-56"
-                        value={field}
-                        aria-invalid={problem ? true : undefined}
-                        aria-describedby={problem ? `${selectId}-error` : undefined}
-                        onChange={(e) => {
-                          setProfileSaved(false);
-                          setColumns({ ...columns, [i]: e.target.value as ImportFieldKey | '' });
-                        }}
-                      >
-                        <option value="">Do not import</option>
-                        {EMPLOYEE_IMPORT_FIELDS.map((f) => (
-                          <option key={f.key} value={f.key}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                      {field && detected[i] === field ? (
-                        <Badge variant="secondary">Auto-detected</Badge>
-                      ) : null}
-                    </div>
-                    {problem ? (
-                      <p
-                        id={`${selectId}-error`}
-                        role="alert"
-                        className="mt-1 text-[13px] text-danger-text"
-                      >
-                        {problem}
-                      </p>
-                    ) : null}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <MappingTable
+        headers={headers}
+        samples={samples}
+        fields={EMPLOYEE_IMPORT_FIELDS}
+        columns={columns}
+        detected={detected}
+        fieldError={fieldShown ? fieldError : null}
+        onChange={(column, field) => {
+          setProfileSaved(false);
+          setColumns({ ...columns, [column]: field });
+        }}
+      />
 
       {!hasEmployeeNo ? (
         <FormAlert>Employee Number must be mapped to a column.</FormAlert>

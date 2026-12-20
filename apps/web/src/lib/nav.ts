@@ -1,17 +1,27 @@
 import type { MeDto, PermissionKey, RoleCode } from '@careview/shared';
 import {
   Building2,
+  CalendarClock,
+  CalendarHeart,
+  CalendarRange,
+  ClipboardCheck,
+  Coins,
   FileUp,
+  ListChecks,
   LayoutDashboard,
   Network,
+  SlidersHorizontal,
   ScrollText,
   ShieldCheck,
+  TriangleAlert,
+  Unlink,
+  Upload,
   UserRound,
   Users,
   type LucideIcon,
 } from 'lucide-react';
 
-export type NavGroup = 'Overview' | 'People' | 'Administration';
+export type NavGroup = 'Overview' | 'People' | 'Attendance' | 'Administration';
 
 export interface NavItem {
   key: string;
@@ -60,6 +70,65 @@ const PEOPLE_ITEMS: readonly Omit<NavItem, 'group'>[] = [
   },
 ];
 
+const ATTENDANCE_ITEMS: readonly Omit<NavItem, 'group'>[] = [
+  {
+    key: 'dtr-import',
+    label: 'Import DTR',
+    to: '/attendance/import',
+    icon: Upload,
+    permission: 'attendance:import',
+  },
+  {
+    key: 'attendance-records',
+    label: 'Attendance records',
+    to: '/attendance/records',
+    icon: ListChecks,
+    permission: 'attendance:read:all',
+  },
+  {
+    key: 'discrepancies',
+    label: 'Discrepancies',
+    to: '/attendance/discrepancies',
+    icon: TriangleAlert,
+    permission: 'attendance:read:all',
+  },
+  {
+    key: 'corrections',
+    label: 'Correction requests',
+    to: '/attendance/corrections',
+    icon: ClipboardCheck,
+    permission: 'attendance:correction:approve',
+  },
+  {
+    key: 'unmatched-logs',
+    label: 'Unmatched logs',
+    to: '/attendance/unmatched',
+    icon: Unlink,
+    permission: 'attendance:manage',
+  },
+  {
+    key: 'schedules',
+    label: 'Schedules',
+    to: '/attendance/schedules',
+    icon: CalendarClock,
+    permission: 'schedule:read',
+  },
+  {
+    key: 'holidays',
+    label: 'Holidays',
+    to: '/attendance/holidays',
+    icon: CalendarHeart,
+    permission: 'holiday:read',
+  },
+  {
+    key: 'periods',
+    label: 'Payroll periods',
+    to: '/attendance/periods',
+    icon: CalendarRange,
+    permission: 'payroll_period:read',
+  },
+];
+
 const ADMIN_ITEMS: readonly Omit<NavItem, 'group'>[] = [
   { key: 'users', label: 'Users', to: '/hr/users', icon: Users, permission: 'user:read' },
   { key: 'roles', label: 'Roles', to: '/hr/roles', icon: ShieldCheck, permission: 'role:read' },
@@ -77,6 +146,20 @@ const ADMIN_ITEMS: readonly Omit<NavItem, 'group'>[] = [
     icon: Network,
     permission: 'org:read',
   },
+  {
+    key: 'attendance-policies',
+    label: 'Attendance policies',
+    to: '/hr/attendance-policies',
+    icon: SlidersHorizontal,
+    permission: 'attendance_policy:read',
+  },
+  {
+    key: 'holiday-pay-rules',
+    label: 'Holiday pay rules',
+    to: '/hr/holiday-pay-rules',
+    icon: Coins,
+    permission: 'holiday_pay_rule:read',
+  },
   { key: 'audit', label: 'Audit log', to: '/hr/audit', icon: ScrollText, permission: 'audit:read' },
 ];
 
@@ -93,7 +176,12 @@ export function buildNav(me: MeDto): NavItem[] {
     items
       .filter((item) => !item.permission || me.permissions.includes(item.permission))
       .map((item): NavItem => ({ ...item, group }));
-  return [dashboard, ...visible(PEOPLE_ITEMS, 'People'), ...visible(ADMIN_ITEMS, 'Administration')];
+  return [
+    dashboard,
+    ...visible(PEOPLE_ITEMS, 'People'),
+    ...visible(ATTENDANCE_ITEMS, 'Attendance'),
+    ...visible(ADMIN_ITEMS, 'Administration'),
+  ];
 }
 
 /** Page titles for breadcrumbs, keyed by path. The last crumb is the page itself. */
@@ -110,6 +198,17 @@ const CRUMBS: Record<string, string[]> = {
   '/hr/org/positions': ['Administration', 'Organization', 'Positions'],
   '/hr/org/cost-centers': ['Administration', 'Organization', 'Cost centers'],
   '/hr/org/employment-types': ['Administration', 'Organization', 'Employment types'],
+  '/attendance/import': ['Attendance', 'Import DTR'],
+  '/attendance/records': ['Attendance', 'Attendance records'],
+  '/attendance/calendar': ['Attendance', 'Employee calendar'],
+  '/attendance/discrepancies': ['Attendance', 'Discrepancies'],
+  '/attendance/corrections': ['Attendance', 'Correction requests'],
+  '/attendance/unmatched': ['Attendance', 'Unmatched logs'],
+  '/attendance/schedules': ['Attendance', 'Schedules'],
+  '/attendance/holidays': ['Attendance', 'Holidays'],
+  '/attendance/periods': ['Attendance', 'Payroll periods'],
+  '/hr/attendance-policies': ['Administration', 'Attendance policies'],
+  '/hr/holiday-pay-rules': ['Administration', 'Holiday pay rules'],
   '/employees': ['People', 'Employees'],
   '/employees/import': ['People', 'Import employees'],
 };
@@ -120,8 +219,12 @@ export function breadcrumbsFor(pathname: string): string[] {
   // A batch being resumed (/employees/import/<id>) sits under the import page.
   const key = /^\/employees\/import\/[^/]+$/.test(normalised)
     ? '/employees/import'
-    : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
-      ? '/employees'
-      : normalised;
+    : /^\/attendance\/import\/[^/]+$/.test(normalised)
+      ? '/attendance/import'
+      : /^\/attendance\/calendar\/[^/]+$/.test(normalised)
+        ? '/attendance/calendar'
+        : /^\/employees\/(?!import$)[^/]+$/.test(normalised)
+          ? '/employees'
+          : normalised;
   return CRUMBS[key] ?? [];
 }

@@ -122,7 +122,7 @@ describe('auth', () => {
           id: user.id,
           email: 'emp@example.test',
           roles: ['EMPLOYEE'],
-          permissions: ['self:read'],
+          permissions: ['self:attendance', 'self:read'],
           mfaEnabled: false,
           mustEnrollMfa: false,
         },
@@ -368,6 +368,8 @@ describe('auth', () => {
         'employee:read:directory',
         'job:read',
         'org:read',
+        'payroll_period:read',
+        'self:attendance',
         'self:read',
         'settings:read',
       ]);

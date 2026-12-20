@@ -36,7 +36,7 @@ const encodeFileName = (name: string) =>
     (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
   );
 
-async function send(res: Response, file: DocumentDownload): Promise<void> {
+export async function sendDownload(res: Response, file: DocumentDownload): Promise<void> {
   res.status(200);
   res.setHeader('Content-Type', file.mime);
   res.setHeader(
@@ -96,7 +96,7 @@ export function documentsController(service: DocumentsService) {
   const download: RequestHandler = async (req, res) => {
     const id = idOf(req);
     const docId = docIdOf(req);
-    await send(res, await service.download(actorId(req), id, docId, meta(req)));
+    await sendDownload(res, await service.download(actorId(req), id, docId, meta(req)));
   };
 
   const listOwn: RequestHandler = async (req, res) => {
@@ -106,7 +106,7 @@ export function documentsController(service: DocumentsService) {
 
   const downloadOwn: RequestHandler = async (req, res) => {
     const docId = docIdOf(req);
-    await send(res, await service.downloadOwn(actorId(req), docId, meta(req)));
+    await sendDownload(res, await service.downloadOwn(actorId(req), docId, meta(req)));
   };
 
   return { list, upload, update, archive, download, listOwn, downloadOwn };

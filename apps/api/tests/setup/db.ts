@@ -1,4 +1,5 @@
 import { up as seedCompanySettings } from '../../src/db/migrations/0009-seed-company-settings.ts';
+import { seedAttendanceConfig } from '../../src/db/migrations/0020-holidays-policies.ts';
 import { up as seedPhase3Settings } from '../../src/db/migrations/0011-phase3-permissions-settings.ts';
 import { createSequelize } from '../../src/db/sequelize.ts';
 
@@ -17,6 +18,8 @@ const KEEP_TABLES = [
   'companies',
   'system_settings',
   'employment_types',
+  'attendance_policies',
+  'holiday_pay_rules',
 ];
 
 /** Settings migrations, in order: the single source for what a fresh database holds. */
@@ -32,6 +35,17 @@ export async function resetSettings(): Promise<void> {
   for (const up of SETTINGS_MIGRATIONS) {
     await up({ context: testSequelize.getQueryInterface() });
   }
+}
+
+/**
+ * Restores the migrated attendance configuration: the seeded active policy v1 and the seeded
+ * DRAFT holiday pay rule. Every other policy version and pay rule is deleted. Tests that write
+ * these tables call it (they are kept across `resetDb`).
+ */
+export async function resetAttendanceConfig(): Promise<void> {
+  await testSequelize.query('DELETE FROM attendance_policies');
+  await testSequelize.query('DELETE FROM holiday_pay_rules');
+  await seedAttendanceConfig(testSequelize.getQueryInterface());
 }
 
 /** Truncates every public table except `schema_migrations` and the migration-seeded tables. */

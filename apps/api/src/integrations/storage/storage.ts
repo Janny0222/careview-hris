@@ -10,7 +10,7 @@ export interface StorageDriver {
   exists(key: string): Promise<boolean>;
 }
 
-export type StoragePrefix = 'documents' | 'imports' | 'import-reports';
+export type StoragePrefix = 'documents' | 'imports' | 'import-reports' | 'attendance-proofs';
 
 export const STORAGE_KEY_PATTERN = /^[a-z-]+\/\d{4}\/\d{2}\/[0-9a-f-]{36}$/;
 

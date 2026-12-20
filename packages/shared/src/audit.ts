@@ -41,5 +41,58 @@ export const AUDIT_ACTIONS = [
   'mapping_profile.created',
   'mapping_profile.updated',
   'mapping_profile.deleted',
+  'payroll_period.created',
+  'payroll_period.updated',
+  'payroll_period.attendance_approved',
+  'payroll_period.attendance_reopened',
+  'schedule.created',
+  'schedule.updated',
+  'schedule.archived',
+  'schedule_assignment.created',
+  'schedule_assignment.updated',
+  'schedule_assignment.deleted',
+  'schedule_override.created',
+  'schedule_override.deleted',
+  'holiday.created',
+  'holiday.updated',
+  'holiday.deleted',
+  'attendance_policy.created',
+  'attendance_policy.updated',
+  'attendance_policy.activated',
+  'attendance_policy.closed',
+  'holiday_pay_rule.created',
+  'holiday_pay_rule.updated',
+  'holiday_pay_rule.activated',
+  'holiday_pay_rule.closed',
+  'holiday_pay_rule.retired',
+  'attendance.manual_entry',
+  /** A day resolution created, or replaced (`before` holds the replaced one). */
+  'attendance.resolved',
+  'attendance.resolution_deleted',
+  'attendance.log_voided',
+  /** A manual void removed: the log is live again. */
+  'attendance.log_unvoided',
+  /** Task 11: an employee filed a correction request (with or without a proof file). */
+  'attendance.correction_requested',
+  'attendance.correction_cancelled',
+  /** The reviewer approved it: CORRECTION logs were added and the day recomputed. */
+  'attendance.correction_approved',
+  'attendance.correction_rejected',
+  /** A correction proof was downloaded (by the employee or a reviewer). */
+  'attendance.correction_proof_downloaded',
+  'dtr.uploaded',
+  'dtr.mapped',
+  'dtr.validated',
+  'dtr.failed',
+  'dtr.cancelled',
+  'dtr.error_report.downloaded',
+  /** Task 9 commit: a SUMMARY log an earlier import voided as superseded is live again. */
+  'dtr.log_restored',
+  /** Task 9 commit: a stored SUMMARY log voided because the import replaces its day. */
+  'dtr.log_superseded',
+  'dtr.confirmed',
+  'dtr.imported',
+  /** Unmatched imported logs linked to an employee created after the import. */
+  'dtr.relinked',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

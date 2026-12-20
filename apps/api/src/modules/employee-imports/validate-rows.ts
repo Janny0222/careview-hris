@@ -26,7 +26,7 @@ import {
   parseMoney,
   type CellValue,
   type DateTextFormat,
-} from './parse/index.ts';
+} from '../../lib/spreadsheet/index.ts';
 
 /** One data row as read from the sheet. */
 export interface SourceRow {

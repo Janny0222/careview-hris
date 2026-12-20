@@ -44,6 +44,51 @@ const ImportWizardPage = lazyPage(
   () => import('@/features/employee-imports/ImportWizardPage'),
   'ImportWizardPage',
 );
+const SchedulesPage = lazyPage(
+  () => import('@/features/attendance-setup/SchedulesPage'),
+  'SchedulesPage',
+);
+const HolidaysPage = lazyPage(
+  () => import('@/features/attendance-setup/HolidaysPage'),
+  'HolidaysPage',
+);
+const PeriodsPage = lazyPage(
+  () => import('@/features/attendance-setup/PeriodsPage'),
+  'PeriodsPage',
+);
+const PoliciesPage = lazyPage(
+  () => import('@/features/attendance-setup/PoliciesPage'),
+  'PoliciesPage',
+);
+const PayRulesPage = lazyPage(
+  () => import('@/features/attendance-setup/PayRulesPage'),
+  'PayRulesPage',
+);
+const DtrImportWizard = lazyPage(
+  () => import('@/features/attendance/DtrImportWizard'),
+  'DtrImportWizard',
+);
+const RecordsPage = lazyPage(() => import('@/features/attendance/RecordsPage'), 'RecordsPage');
+const EmployeeAttendanceCalendar = lazyPage(
+  () => import('@/features/attendance/EmployeeAttendanceCalendar'),
+  'EmployeeAttendanceCalendar',
+);
+const DiscrepanciesPage = lazyPage(
+  () => import('@/features/attendance/DiscrepanciesPage'),
+  'DiscrepanciesPage',
+);
+const CorrectionsInbox = lazyPage(
+  () => import('@/features/attendance/CorrectionsInbox'),
+  'CorrectionsInbox',
+);
+const MyAttendancePage = lazyPage(
+  () => import('@/features/me/MyAttendancePage'),
+  'MyAttendancePage',
+);
+const UnmatchedLogsPage = lazyPage(
+  () => import('@/features/attendance/UnmatchedLogsPage'),
+  'UnmatchedLogsPage',
+);
 const AuditLogPage = lazyPage(() => import('@/features/admin/AuditLogPage'), 'AuditLogPage');
 
 /** Full-screen pages (sign-in flow) load behind a full-page spinner. */
@@ -146,6 +191,94 @@ const pages: RouteObject[] = [
             ),
           },
           {
+            path: '/attendance/import/:batchId?',
+            element: (
+              <RequirePermission permission="attendance:import">
+                {inShell(<DtrImportWizard />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/records',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<RecordsPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/calendar/:employeeId?',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<EmployeeAttendanceCalendar />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/discrepancies',
+            element: (
+              <RequirePermission permission="attendance:read:all">
+                {inShell(<DiscrepanciesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/corrections',
+            element: (
+              <RequirePermission permission="attendance:correction:approve">
+                {inShell(<CorrectionsInbox />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/unmatched',
+            element: (
+              <RequirePermission permission="attendance:manage">
+                {inShell(<UnmatchedLogsPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/schedules',
+            element: (
+              <RequirePermission permission="schedule:read">
+                {inShell(<SchedulesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/holidays',
+            element: (
+              <RequirePermission permission="holiday:read">
+                {inShell(<HolidaysPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/attendance/periods',
+            element: (
+              <RequirePermission permission="payroll_period:read">
+                {inShell(<PeriodsPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/hr/attendance-policies',
+            element: (
+              <RequirePermission permission="attendance_policy:read">
+                {inShell(<PoliciesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
+            path: '/hr/holiday-pay-rules',
+            element: (
+              <RequirePermission permission="holiday_pay_rule:read">
+                {inShell(<PayRulesPage />)}
+              </RequirePermission>
+            ),
+          },
+          {
             path: '/hr/audit',
             element: (
               <RequirePermission permission="audit:read">
@@ -157,7 +290,17 @@ const pages: RouteObject[] = [
       },
       {
         element: <EmployeeShell />,
-        children: [{ path: '/me', element: inShell(<EmployeeHome />) }],
+        children: [
+          { path: '/me', element: inShell(<EmployeeHome />) },
+          {
+            path: '/me/attendance',
+            element: (
+              <RequirePermission permission="self:attendance">
+                {inShell(<MyAttendancePage />)}
+              </RequirePermission>
+            ),
+          },
+        ],
       },
     ],
   },

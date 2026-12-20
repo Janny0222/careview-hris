@@ -177,14 +177,14 @@ describe('safeguards', () => {
     const app = createApp();
     const a = await actorWith(['SUPER_ADMIN']);
     const target = await createUser(['EMPLOYEE']);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(2);
     const res = await call(app, a, 'PUT', `/api/v1/users/${target.id.toUpperCase()}/roles`, {
       roles: ['BOOKKEEPER'],
       reason: 'r',
     });
     expect(res.status).toBe(200);
     expect((await auditRows('user.roles_changed'))[0]!.resource_id).toBe(target.id);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(6);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(8);
   });
 
   it('refused safeguards are logged as warnings (no audit row)', async () => {
@@ -243,14 +243,14 @@ describe('safeguards', () => {
   });
 
   describe('cannot grant what you do not hold', () => {
-    // A custom role holding only role:assign, user:create and user:read. Roles survive resetDb,
+    // A custom role holding only role:assign, user:create, user:read and the self permissions. Roles survive resetDb,
     // so it is removed again after each test.
     async function withClerk(fn: (clerk: Actor) => Promise<void>): Promise<void> {
       await testSequelize.query(
         `INSERT INTO roles (code, name) VALUES ('TEST_CLERK', 'Test clerk');
          INSERT INTO role_permissions (role_id, permission_id)
            SELECT r.id, p.id FROM roles r, permissions p
-           WHERE r.code = 'TEST_CLERK' AND p.key IN ('role:assign', 'user:create', 'user:read', 'self:read')`,
+           WHERE r.code = 'TEST_CLERK' AND p.key IN ('role:assign', 'user:create', 'user:read', 'self:read', 'self:attendance')`,
       );
       try {
         const user = await createUser([]);
@@ -282,7 +282,7 @@ describe('safeguards', () => {
           reason: 'promote',
         });
         expect(res.status).toBe(422);
-        // EMPLOYEE carries only self:read, which the clerk holds, so it is a subset.
+        // EMPLOYEE carries only self:read and self:attendance, which the clerk holds, so it is a subset.
         res = await call(app, clerk, 'PUT', `/api/v1/users/${target.id}/roles`, {
           roles: ['EMPLOYEE'],
           reason: 'fine',
@@ -331,7 +331,10 @@ describe('safeguards', () => {
     const app = createApp();
     const a = await actorWith(['SUPER_ADMIN']);
     const target = await createUser(['EMPLOYEE']);
-    expect([...(await rbacService.getEffectivePermissions(target.id))]).toEqual(['self:read']);
+    expect([...(await rbacService.getEffectivePermissions(target.id))]).toEqual([
+      'self:attendance',
+      'self:read',
+    ]);
     await call(app, a, 'PUT', `/api/v1/users/${target.id}/roles`, {
       roles: ['BOOKKEEPER'],
       reason: 'r',
@@ -341,6 +344,8 @@ describe('safeguards', () => {
       'employee:read:directory',
       'job:read',
       'org:read',
+      'payroll_period:read',
+      'self:attendance',
       'self:read',
       'settings:read',
     ]);
@@ -348,14 +353,14 @@ describe('safeguards', () => {
 
   it('permissions are cached: a direct database change is not seen until invalidated', async () => {
     const target = await createUser(['EMPLOYEE']);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(2);
     await testSequelize.query(
       `INSERT INTO user_roles (user_id, role_id) SELECT :id, id FROM roles WHERE code = 'BOOKKEEPER'`,
       { replacements: { id: target.id } },
     );
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(1);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(2);
     rbacService.invalidate(target.id);
-    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(6);
+    expect((await rbacService.getEffectivePermissions(target.id)).size).toBe(8);
   });
 });
 
@@ -676,8 +681,8 @@ describe('user administration', () => {
       'PAYROLL_OFFICER',
       'SUPER_ADMIN',
     ]);
-    expect(res.body.data[1].permissions).toEqual(['self:read']);
-    expect(res.body.data[3].permissions).toHaveLength(25);
+    expect(res.body.data[1].permissions).toEqual(['self:attendance', 'self:read']);
+    expect(res.body.data[3].permissions).toHaveLength(42);
   });
 
   it('/auth/me reports permissions from rbacService', async () => {
@@ -689,6 +694,8 @@ describe('user administration', () => {
       'employee:read:directory',
       'job:read',
       'org:read',
+      'payroll_period:read',
+      'self:attendance',
       'self:read',
       'settings:read',
     ]);

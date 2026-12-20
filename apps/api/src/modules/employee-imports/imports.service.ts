@@ -1,10 +1,11 @@
-import { extname } from 'node:path';
 import type { Readable } from 'node:stream';
 import {
+  EMPLOYEE_IMPORT_FIELDS,
   ORG_KINDS,
   type AuditAction,
   type ImportBatchStatus,
   type ImportCommitResult,
+  type ImportFieldKey,
   type ImportStats,
   type OrgKind,
 } from '@careview/shared';
@@ -29,7 +30,6 @@ import { QUEUES } from '../../jobs/queues.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { decrypt, encrypt } from '../../utils/crypto.ts';
 import { todayInManila } from '../../utils/dates.ts';
-import { sniffFile } from '../../utils/file-sniff.ts';
 import { auditService, type AuditService } from '../audit/index.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
 import { cleanFileName } from '../documents/documents.service.ts';
@@ -54,24 +54,25 @@ import {
 } from './imports.repository.ts';
 import {
   buildErrorReport,
-  buildTemplate,
   cellToString,
   detectHeader,
   headerSignature,
-  readCsv,
-  readXlsx,
-  type CellValue,
+  headerTexts,
+  readSheetRows,
+  sniffImportFile,
+  SOURCE_MIME,
+  XLSX_MIME,
   type HeaderDetection,
-} from './parse/index.ts';
+  type SheetRow,
+  type SourceKind,
+  plusYears,
+  toBuffer,
+} from '../../lib/spreadsheet/index.ts';
+import { buildTemplate } from './parse/template.ts';
 import { validateRows, type RowPayload, type SourceRow } from './validate-rows.ts';
 
-export type SourceKind = 'xlsx' | 'csv';
-
-const MIME: Record<SourceKind, string> = {
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  csv: 'text/csv',
-};
-export const XLSX_MIME = MIME.xlsx;
+export { sniffImportFile, XLSX_MIME, type SourceKind };
+const MIME = SOURCE_MIME;
 
 /** Rows kept per sheet at upload: the 20 scanned for the header plus a few samples. */
 const DETECT_ROWS = 30;
@@ -91,14 +92,6 @@ const CANCELLABLE: readonly ImportBatchStatus[] = [
   'VALIDATED',
 ];
 
-interface SheetRow {
-  sheetName: string;
-  /** 1-based sheet row. */
-  rowNo: number;
-  cells: CellValue[];
-  numFmts: (string | undefined)[];
-}
-
 const batchNotFound = () => new AppError(404, 'NOT_FOUND', 'Import batch not found');
 const profileNotFound = () => new AppError(404, 'NOT_FOUND', 'Mapping profile not found');
 const invalidState = (message: string) => new AppError(409, 'INVALID_STATE', message);
@@ -111,46 +104,10 @@ const staleVersion = (what: string) =>
 const badRequest = (message: string, field?: string) =>
   new AppError(400, 'VALIDATION_FAILED', message, field ? { field } : undefined);
 
-/** `.xlsx` or `.csv` by content; a `.csv` that is not UTF-8 gets the save-as hint (F19). */
-export function sniffImportFile(buf: Buffer, name: string): SourceKind {
-  const type = sniffFile(buf, name);
-  if (type === 'xlsx' || type === 'csv') return type;
-  if (extname(name).toLowerCase() === '.csv') {
-    throw new AppError(422, 'FILE_REJECTED', 'Save the file as CSV UTF-8');
-  }
-  throw new AppError(
-    422,
-    'FILE_REJECTED',
-    'Only .xlsx workbooks and .csv files whose content matches their extension are accepted.',
-  );
-}
+/** Alias matches a row needs to count as the employee import header. */
+const EMPLOYEE_MIN_HEADER_MATCHES = 3;
 
-/** Every row of every sheet (blank rows are not emitted, so `rowNo` places them). */
-async function* readSheetRows(
-  buf: Buffer,
-  kind: SourceKind,
-  maxRows: number,
-  onWorkbook?: (info: { date1904: boolean }) => void,
-): AsyncGenerator<SheetRow> {
-  if (kind === 'xlsx') {
-    yield* readXlsx(buf, { maxRows, ...(onWorkbook && { onWorkbook }) });
-    return;
-  }
-  onWorkbook?.({ date1904: false });
-  const rows = readCsv(buf, maxRows);
-  for (const [i, cells] of rows.entries()) {
-    yield { sheetName: 'CSV', rowNo: i + 1, cells, numFmts: [] };
-  }
-}
-
-/** Header cells as text, without trailing empty cells. */
-function headerTexts(cells: CellValue[]): string[] {
-  const texts = cells.map(cellToString);
-  while (texts.length > 0 && texts[texts.length - 1] === '') texts.pop();
-  return texts;
-}
-
-export interface Detection extends HeaderDetection {
+export interface Detection extends HeaderDetection<ImportFieldKey> {
   headers: string[];
   sampleRows: string[][];
 }
@@ -179,7 +136,7 @@ export async function detectFile(
     for (const r of rows) grid[r.rowNo - 1] = r.cells.map(cellToString);
     return { name, rows: Array.from(grid, (r) => r ?? []) };
   });
-  const found = detectHeader(grids);
+  const found = detectHeader(grids, EMPLOYEE_IMPORT_FIELDS, EMPLOYEE_MIN_HEADER_MATCHES);
   if (!found) throw noHeader();
   const rows = sheets.get(found.sheetName)!;
   const header = rows.find((r) => r.rowNo === found.headerRow)!;
@@ -191,17 +148,6 @@ export async function detectFile(
       .slice(0, SAMPLE_ROWS)
       .map((r) => r.cells.map(cellToString)),
   };
-}
-
-async function toBuffer(stream: Readable): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Buffer));
-  return Buffer.concat(chunks);
-}
-
-function plusYears(isoDate: string, years: number): string {
-  const [y, m, d] = isoDate.split('-').map(Number) as [number, number, number];
-  return new Date(Date.UTC(y + years, m - 1, d)).toISOString().slice(0, 10);
 }
 
 export interface BatchDto {

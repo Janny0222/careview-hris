@@ -1,4 +1,3 @@
-import { pipeline } from 'node:stream/promises';
 import {
   cancelImportSchema,
   confirmImportSchema,
@@ -9,13 +8,13 @@ import {
   updateMappingProfileSchema,
   uuidSchema,
 } from '@careview/validation';
-import type { Request, RequestHandler, Response } from 'express';
-import type { Readable } from 'node:stream';
+import type { Request, RequestHandler } from 'express';
 import { getAuditContext } from '../../middleware/audit-context.ts';
 import { AppError } from '../../utils/app-error.ts';
 import { parseOrThrow } from '../../utils/validate.ts';
 import type { RequestMeta } from '../auth/auth.service.ts';
-import { XLSX_MIME, type ImportsService } from './imports.service.ts';
+import { sendXlsx } from '../../lib/spreadsheet/index.ts';
+import type { ImportsService } from './imports.service.ts';
 
 function meta(req: Request): RequestMeta {
   const { actorIp, correlationId } = getAuditContext(req);
@@ -28,24 +27,6 @@ function actorId(req: Request): string {
 }
 
 const idOf = (req: Request) => parseOrThrow(uuidSchema, req.params.id);
-
-async function sendXlsx(res: Response, body: Readable | Buffer, fileName: string): Promise<void> {
-  res.status(200);
-  res.setHeader('Content-Type', XLSX_MIME);
-  res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
-  res.setHeader('Cache-Control', 'no-store');
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (Buffer.isBuffer(body)) {
-    res.end(body);
-    return;
-  }
-  try {
-    await pipeline(body, res);
-  } catch {
-    // Headers are already out: all that is left is to cut the connection.
-    res.destroy();
-  }
-}
 
 export function importsController(service: ImportsService) {
   const template: RequestHandler = async (_req, res) => {

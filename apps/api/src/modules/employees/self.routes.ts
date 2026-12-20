@@ -4,7 +4,11 @@ import type { RbacService } from '../rbac/rbac.service.ts';
 import { employeesController } from './employees.controller.ts';
 import type { EmployeesService } from './employees.service.ts';
 
-/** Mounted at /api/v1/me: the signed-in user's own records. No id parameter, ever. */
+/**
+ * Mounted at /api/v1/me: the signed-in user's own records. The employee always comes from the
+ * session; an id parameter (a document, a correction request) only ever names one of that
+ * employee's own rows and is looked up together with the session's employee (404 otherwise).
+ */
 export function selfRoutes(
   r: RouteTable,
   service: EmployeesService,

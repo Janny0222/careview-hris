@@ -5,6 +5,9 @@ export const QUEUES = {
   systemPing: 'system-ping',
   fileScan: 'file-scan',
   employeeImport: 'employee-import',
+  attendanceProcess: 'attendance-process',
+  dtrImport: 'dtr-import',
+  attendancePeriodApprove: 'attendance-period-approve',
 } as const;
 export type QueueName = (typeof QUEUES)[keyof typeof QUEUES];
 
@@ -34,6 +37,32 @@ export const QUEUE_OPTIONS: Record<QueueName, QueueOptions> = {
     retryLimit: 2,
     retryDelay: 30,
     expireInSeconds: 2 * 60 * 60,
+  },
+  // F3: `stately` keeps one queued and one active job per key, so a recompute requested while
+  // the same key runs is queued behind it (and sees the new data) instead of being dropped.
+  // A job covers at most 50 employees x 62 days; 30 min is far above its expected run time.
+  [QUEUES.attendanceProcess]: {
+    policy: 'stately',
+    retryLimit: 3,
+    retryDelay: 15,
+    expireInSeconds: 1800,
+  },
+  // One DTR file is at most a 31-day range; validation reads it in one pass. Commit (Task 9)
+  // shares the queue: an hour is far above either step's expected run time.
+  [QUEUES.dtrImport]: {
+    policy: 'exclusive',
+    retryLimit: 2,
+    retryDelay: 30,
+    expireInSeconds: 3600,
+  },
+  // F16: its own queue, one queued and one active job per period (singletonKey = periodId). A
+  // job processes the whole period (at most 31 days) before its locked check; an hour is far
+  // above its expected run time.
+  [QUEUES.attendancePeriodApprove]: {
+    policy: 'stately',
+    retryLimit: 2,
+    retryDelay: 15,
+    expireInSeconds: 3600,
   },
 };
 

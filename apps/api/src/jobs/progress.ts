@@ -18,7 +18,8 @@ export interface EnqueueOptions {
  * Sends a job and records its QUEUED progress row in one transaction. Without `transaction` a
  * Sequelize transaction of its own covers both, so the two always commit or roll back together.
  * With a singletonKey on an `exclusive` queue, an already queued or active job's id is returned
- * and no new row is inserted.
+ * and no new row is inserted. On a `stately` queue only a queued job blocks a new one (preferred
+ * here); while one runs, a second is queued.
  */
 export async function enqueue(name: string, data: object, opts: EnqueueOptions): Promise<string> {
   if (opts.transaction) return enqueueIn(opts.transaction, name, data, opts);
@@ -49,7 +50,7 @@ async function enqueueIn(
     const { rows } = await db.executeSql(
       `SELECT id FROM ${PGBOSS_SCHEMA}.job
         WHERE name = $1 AND singleton_key = $2 AND state IN ('created','retry','active')
-        ORDER BY created_on LIMIT 1`,
+        ORDER BY (state = 'active'), created_on LIMIT 1`,
       [name, key],
     );
     const existing = (rows[0] as { id?: string } | undefined)?.id;

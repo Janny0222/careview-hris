@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { EmployeeStatus, OrgKind } from '@careview/shared';
 import { createEmployeeSchema } from '@careview/validation';
 import { QueryTypes, type Transaction } from 'sequelize';
+import { DTR_FIXTURE_EMPLOYEES } from '../../../tests/fixtures/dtr-contract.ts';
 import {
   FIXTURE_BASELINE_EMPLOYEES,
   FIXTURE_ORG_CODES,
@@ -176,6 +177,29 @@ function baselineEmployees(): DemoEmployee[] {
   }));
 }
 
+/**
+ * 0906: the synthetic separated employee of the DTR fixture contract (`dtr-contract.ts`). Created
+ * ACTIVE from the hire date, then moved to RESIGNED from its status effective date, so the DTR
+ * fixture's logs after the last working day are `EMPLOYEE_SEPARATED`.
+ */
+function separatedEmployee() {
+  const spec = DTR_FIXTURE_EMPLOYEES.find((e) => 'status' in e);
+  if (!spec || !('status' in spec)) throw new Error('the DTR contract has no separated employee');
+  const employee: DemoEmployee = {
+    employeeNo: spec.employeeNo,
+    lastName: 'Separated1',
+    firstName: 'Sample',
+    dateHired: spec.hired,
+    branch: 'BR-A',
+    department: 'DEP-ADM',
+    position: 'SUP',
+    type: 'REG',
+    status: 'ACTIVE',
+    baseRate: '22000.00',
+  };
+  return { employee, status: spec.status, effective: spec.statusEffectiveDate };
+}
+
 async function employeeIdByNo(employeeNo: string): Promise<string | null> {
   const rows = await sequelize.query<{ id: string }>(
     'SELECT id FROM employees WHERE employee_no = :employeeNo',
@@ -190,7 +214,8 @@ async function seedEmployees(
   org: Record<string, string>,
 ): Promise<Record<string, string>> {
   const ids: Record<string, string> = {};
-  for (const e of [...demoEmployees(), ...baselineEmployees()]) {
+  const separated = separatedEmployee();
+  for (const e of [...demoEmployees(), ...baselineEmployees(), separated.employee]) {
     const existing = await employeeIdByNo(e.employeeNo);
     if (existing) {
       ids[e.employeeNo] = existing;
@@ -215,6 +240,18 @@ async function seedEmployees(
     });
     const created = await employeesService.create(actorId, input, META);
     ids[e.employeeNo] = created.id;
+    if (e.employeeNo === separated.employee.employeeNo) {
+      await employeesService.changeStatus(
+        actorId,
+        created.id,
+        {
+          status: separated.status,
+          validFrom: separated.effective,
+          reason: 'Synthetic separation for the DTR fixture (demo data)',
+        },
+        META,
+      );
+    }
   }
   return ids;
 }
@@ -272,10 +309,12 @@ async function seedDocument(actorId: string, employeeId: string): Promise<void> 
 export interface DemoEmployeesResult {
   employees: number;
   linkedEmployeeId: string;
+  /** Every seeded employee's id by employee number (D0001-D0012, 0901-0906). */
+  ids: Record<string, string>;
 }
 
 /**
- * Seeds the org records, D0001-D0012, the import baseline 0901-0905 and D0001's document, all
+ * Seeds the org records, D0001-D0012, the import baseline 0901-0905, the separated 0906 and D0001's document, all
  * as `actorId`. Returns the employee that the demo EMPLOYEE account is to be linked to (D0001).
  */
 export async function seedDemoEmployees(actorId: string): Promise<DemoEmployeesResult> {
@@ -283,5 +322,5 @@ export async function seedDemoEmployees(actorId: string): Promise<DemoEmployeesR
   const ids = await seedEmployees(actorId, org);
   const linked = ids.D0001!;
   await seedDocument(actorId, linked);
-  return { employees: Object.keys(ids).length, linkedEmployeeId: linked };
+  return { employees: Object.keys(ids).length, linkedEmployeeId: linked, ids };
 }
