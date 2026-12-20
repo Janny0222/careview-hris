@@ -16,3 +16,6 @@ infrastructure/certs/
 *.pem
 
 apps/api/var/
+
+# Local Claude Code settings
+.claude/
