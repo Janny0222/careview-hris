@@ -4,7 +4,7 @@
 # Runs `node dist/server.js` by default; the worker uses `node dist/worker.js`, the one-shot
 # migrator `node dist/migrate-cli.js`, and `node dist/audit-verify.js` checks the audit chain.
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /repo
 RUN npm install --global --no-fund --no-audit pnpm@12.21.0
 # Manifests first so the dependency layer is cached across source changes.
@@ -21,7 +21,7 @@ COPY apps/api apps/api
 RUN pnpm --filter @careview/api build \
  && pnpm --filter @careview/api --prod deploy /out
 
-FROM node:24-alpine AS runtime
+FROM node:26-alpine AS runtime
 ENV NODE_ENV=production
 # Every entrypoint (migrate, api, worker, CLIs) validates env on load; production requires this.
 ENV FILE_STORAGE_DIR=/var/lib/careview/files

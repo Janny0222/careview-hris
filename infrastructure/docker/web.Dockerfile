@@ -2,7 +2,7 @@
 # SPA served by nginx over TLS; /api, /healthz and /readyz are proxied to the api service.
 # Build from the repo root: docker build -f infrastructure/docker/web.Dockerfile .
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /repo
 RUN npm install --global --no-fund --no-audit pnpm@12.21.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
